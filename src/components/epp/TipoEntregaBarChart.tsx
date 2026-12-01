@@ -8,6 +8,7 @@ interface TipoEntregaBarChartProps {
   selectedTipo: string;
   onSelectTipo: (tipo: string) => void;
   scopeLabel: string;
+  embedded?: boolean;
 }
 
 interface TipoChartItem {
@@ -33,6 +34,7 @@ export const TipoEntregaBarChart: React.FC<TipoEntregaBarChartProps> = ({
   selectedTipo,
   onSelectTipo,
   scopeLabel,
+  embedded = false,
 }) => {
   const [metric, setMetric] = useState<'count' | 'cost'>('count');
   const [hoveredTipo, setHoveredTipo] = useState<string | null>(null);
@@ -102,7 +104,13 @@ export const TipoEntregaBarChart: React.FC<TipoEntregaBarChartProps> = ({
   }, [hoveredTipo, selectedTipo, chartData]);
 
   return (
-    <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+    <div
+      className={
+        embedded
+          ? 'space-y-4'
+          : 'bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4'
+      }
+    >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">

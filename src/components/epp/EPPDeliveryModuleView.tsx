@@ -18,6 +18,8 @@ import {
   PenTool,
   Code2,
   AlertTriangle,
+  TrendingUp,
+  BarChart3,
 } from 'lucide-react';
 import { EntregaEPPMGRecord, formatCOP } from '../../types/epp';
 import { storageService } from '../../services/storageService';
@@ -27,6 +29,8 @@ import { useAuth } from '../../context/AuthContext';
 import { EPPDeliveryFormModal } from './EPPDeliveryFormModal';
 import { AppsScriptConnectionModal } from './AppsScriptConnectionModal';
 import { TipoEntregaBarChart } from './TipoEntregaBarChart';
+import { SedesCostosLineChart } from './SedesCostosLineChart';
+import { EPPEspecificoBreakdown } from './EPPEspecificoBreakdown';
 
 const parseEppDateTimestamp = (value: unknown): number => {
   if (value === null || value === undefined) return 0;
@@ -77,6 +81,11 @@ export const EPPDeliveryModuleView: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<EntregaEPPMGRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Analytics progressive tabs (General -> Especifico)
+  const [activeChartTab, setActiveChartTab] = useState<'sedes_line' | 'tipo_entrega' | 'especifico'>('sedes_line');
+  const [detailMonthFocus, setDetailMonthFocus] = useState<number | null>(null);
+  const [detailYearFocus, setDetailYearFocus] = useState<number | 'TODOS'>(() => new Date().getFullYear());
+
   // Load deliveries
   const loadDeliveries = () => {
     const list = storageService.getEntregaEPPRecords();
@@ -120,6 +129,36 @@ export const EPPDeliveryModuleView: React.FC = () => {
     }
 
     // Search query
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matches =
+        (item.Nombre && item.Nombre.toLowerCase().includes(q)) ||
+        (item.Cédula && item.Cédula.toLowerCase().includes(q)) ||
+        (item.Labor && item.Labor.toLowerCase().includes(q)) ||
+        (item.Area && item.Area.toLowerCase().includes(q)) ||
+        (item.Supervisor && item.Supervisor.toLowerCase().includes(q)) ||
+        (item.Código_Epp && item.Código_Epp.toLowerCase().includes(q)) ||
+        (item.Epp && item.Epp.toLowerCase().includes(q));
+      if (!matches) return false;
+    }
+
+    return true;
+  });
+
+  // Deliveries scoped by role, search, and tipo (keeps all sedes visible for admin line comparison)
+  const chartDeliveriesForSedes = deliveries.filter((item) => {
+    const itemSede = String(item.Sede || '').trim().toUpperCase();
+    if (user?.role !== 'admin') {
+      if (itemSede !== String(user?.siteId || '').trim().toUpperCase()) return false;
+    }
+
+    if (
+      selectedTipo !== 'TODOS' &&
+      String(item.Tipo_Entrega || '').trim().toUpperCase() !== selectedTipo.trim().toUpperCase()
+    ) {
+      return false;
+    }
+
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matches =
@@ -392,14 +431,104 @@ export const EPPDeliveryModuleView: React.FC = () => {
         </div>
       </div>
 
-      {/* Gráfica Interactiva en Barras de Tipo Entrega */}
-      <TipoEntregaBarChart
-        deliveries={sedeAndSearchFilteredDeliveries}
-        tiposCatalog={tiposEntregaOptions}
-        selectedTipo={selectedTipo}
-        onSelectTipo={setSelectedTipo}
-        scopeLabel={user?.role === 'admin' && selectedSede === 'TODAS' ? 'Todas las sedes' : `Sede ${selectedSede}`}
-      />
+      {/* Analítica Progresiva por Pestañas (De lo General a lo Específico) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveChartTab('sedes_line')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeChartTab === 'sedes_line'
+                  ? 'bg-[#0A2958] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>1. General: Sedes por Costos y Mes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveChartTab('tipo_entrega')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeChartTab === 'tipo_entrega'
+                  ? 'bg-[#0A2958] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>2. Tipo de Entrega</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveChartTab('especifico')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeChartTab === 'especifico'
+                  ? 'bg-[#0A2958] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>3. Específico: Detalle por Sede y EPP</span>
+            </button>
+          </div>
+
+          <span className="text-[11px] font-medium text-slate-500">
+            {activeChartTab === 'sedes_line'
+              ? 'Vista general comparativa'
+              : activeChartTab === 'tipo_entrega'
+              ? 'Distribución por categoría'
+              : 'Desglose específico de costos'}
+          </span>
+        </div>
+
+        {activeChartTab === 'sedes_line' && (
+          <SedesCostosLineChart
+            deliveries={chartDeliveriesForSedes}
+            sedes={sedes}
+            selectedSede={selectedSede}
+            isAdmin={user?.role === 'admin'}
+            onSelectSede={(sedeId) => {
+              if (user?.role === 'admin') switchSite(sedeId);
+            }}
+            onGoToDetail={(sedeId, monthIdx, yr) => {
+              if (user?.role === 'admin' && sedeId) switchSite(sedeId);
+              setDetailMonthFocus(monthIdx);
+              setDetailYearFocus(yr);
+              setActiveChartTab('especifico');
+            }}
+          />
+        )}
+
+        {activeChartTab === 'tipo_entrega' && (
+          <TipoEntregaBarChart
+            deliveries={sedeAndSearchFilteredDeliveries}
+            tiposCatalog={tiposEntregaOptions}
+            selectedTipo={selectedTipo}
+            onSelectTipo={setSelectedTipo}
+            scopeLabel={user?.role === 'admin' && selectedSede === 'TODAS' ? 'Todas las sedes' : `Sede ${selectedSede}`}
+            embedded
+          />
+        )}
+
+        {activeChartTab === 'especifico' && (
+          <EPPEspecificoBreakdown
+            key={`${selectedSede}-${detailMonthFocus ?? 'all'}-${detailYearFocus}`}
+            deliveries={chartDeliveriesForSedes}
+            selectedSede={selectedSede}
+            isAdmin={user?.role === 'admin'}
+            initialMonth={detailMonthFocus}
+            initialYear={detailYearFocus}
+            onSelectSede={(sedeId) => {
+              if (user?.role === 'admin') switchSite(sedeId);
+            }}
+            onFilterBySearch={(query) => setSearchQuery(query)}
+            onBackToGeneral={() => setActiveChartTab('sedes_line')}
+          />
+        )}
+      </div>
 
       {/* Filters and Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
