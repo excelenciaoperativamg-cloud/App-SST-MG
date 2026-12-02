@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SSTProvider } from './context/SSTContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { LoginView } from './components/auth/LoginView';
+import { DashboardSSTView } from './components/dashboard/DashboardSSTView';
 import { EPPDeliveryModuleView } from './components/epp/EPPDeliveryModuleView';
 import { PersonnelMasterView } from './components/personnel/PersonnelMasterView';
 import { SSTModuleView } from './components/forms/SSTModuleView';
+import { PESVModuleView } from './components/pesv/PESVModuleView';
+import { PESVPublicView } from './components/pesv/PESVPublicView';
 import { Lock, Shield, ArrowRight } from 'lucide-react';
-import { googleDriveService, TARGET_DRIVE_FOLDER } from './services/googleDriveService';
+import { googleDriveService } from './services/googleDriveService';
 
 function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
   return (
@@ -23,12 +26,12 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
         Este módulo y formulario se encuentran inactivos
       </h2>
       <p className="text-xs text-slate-500 mt-2 max-w-lg mx-auto leading-relaxed">
-        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados los módulos de <strong>Personal (Entrega Epp´s MG)</strong> e <strong>Inspección Emergencias</strong>. Los demás módulos se habilitarán progresivamente.
+        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Inspección Emergencias</strong> y <strong>PESV (Movilidad Segura)</strong>. Los demás módulos se habilitarán progresivamente.
       </p>
       <div className="mt-6 flex items-center justify-center gap-3">
         <button
           onClick={onGoToEPP}
-          className="flex items-center gap-2 px-5 py-2.5 bg-[#0A2958] hover:bg-[#123e80] text-white rounded-xl text-xs font-bold shadow-md transition-all"
+          className="flex items-center gap-2 px-5 py-2.5 bg-[#0A2958] hover:bg-[#123e80] text-white rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer"
         >
           <Shield className="w-4 h-4 text-[#E60000]" />
           <span>Ir a Entrega de EPP's</span>
@@ -42,8 +45,22 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
 function MainApp() {
   const { isAuthenticated, user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activeView, setActiveView] = useState('epp_delivery');
+  const [activeView, setActiveView] = useState('dashboard_sst');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-1');
+
+  // Public PESV QR routes (?vehiculo=... or ?comparendo=publico) work without SG-SST login
+  const publicQrRoute = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const vehiculoId = params.get('vehiculo');
+    const isPublicTicket = params.get('comparendo') === 'publico';
+    if (vehiculoId && !isPublicTicket) {
+      return { mode: 'vehicle' as const, vehicleId: vehiculoId };
+    }
+    if (isPublicTicket) {
+      return { mode: 'ticket' as const, vehicleId: vehiculoId || undefined };
+    }
+    return null;
+  }, []);
 
   // Automatic background sync with Google Drive across all forms when app is active
   React.useEffect(() => {
@@ -61,6 +78,15 @@ function MainApp() {
       window.removeEventListener('mg-sst-emergency-script-updated', runAutoSync);
     };
   }, [isAuthenticated]);
+
+  if (publicQrRoute) {
+    return (
+      <PESVPublicView
+        mode={publicQrRoute.mode}
+        initialVehicleId={publicQrRoute.vehicleId}
+      />
+    );
+  }
 
   if (!isAuthenticated) {
     return <LoginView />;
@@ -97,6 +123,17 @@ function MainApp() {
         {/* Semantic Main Content Viewport */}
         <main id="main-content" role="main" tabIndex={-1} className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl space-y-6">
+            {activeView === 'dashboard_sst' && (
+              <DashboardSSTView
+                onNavigateToView={(view, subMenuId) => {
+                  setActiveView(view);
+                  if (view === 'emergencias' && subMenuId) {
+                    setActiveEmergencySubMenuId(subMenuId);
+                  }
+                }}
+              />
+            )}
+
             {activeView === 'epp_delivery' && <EPPDeliveryModuleView />}
 
             {activeView === 'emergencias' && (
@@ -106,6 +143,8 @@ function MainApp() {
                 onSelectSubMenu={setActiveEmergencySubMenuId}
               />
             )}
+
+            {activeView === 'pesv' && <PESVModuleView />}
 
             {activeView === 'personnel' && user?.role === 'admin' && <PersonnelMasterView />}
 

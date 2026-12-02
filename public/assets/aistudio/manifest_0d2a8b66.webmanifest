@@ -1,0 +1,15 @@
+{
+  "name": "MG MOVILIDAD SEGURA",
+  "short_name": "MG Movilidad",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f3f6fa",
+  "theme_color": "#102b4e",
+  "icons": [
+    {
+      "src": "logo_mg.png",
+      "sizes": "any",
+      "type": "image/png"
+    }
+  ]
+}

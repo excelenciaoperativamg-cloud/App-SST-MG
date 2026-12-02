@@ -642,6 +642,35 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'getPesvData' || action === 'setupPesvSheets') {
+      const pesvCustomId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+      const pesvSs = getPesvSpreadsheet_(pesvCustomId);
+      const createdSheets = ensurePesvStructure_(pesvSs);
+      if (action === 'setupPesvSheets') {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          spreadsheetId: pesvSs.getId(),
+          spreadsheetName: pesvSs.getName(),
+          createdSheets: createdSheets,
+          sheets: pesvSs.getSheets().map(function (s) { return s.getName(); }),
+          message: 'Base PESV creada/verificada en "' + pesvSs.getName() + '".',
+          timestamp: new Date().toISOString(),
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const pesvPayload = readPesvWorkbook_(pesvSs);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: pesvSs.getId(),
+        spreadsheetName: pesvSs.getName(),
+        workers: pesvPayload.workers,
+        vehicles: pesvPayload.vehicles,
+        tickets: pesvPayload.tickets,
+        docs: pesvPayload.docs,
+        areas: pesvPayload.areas,
+        timestamp: new Date().toISOString(),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     const ss = getTargetSpreadsheet_();
 
     if (action === 'ping') {
@@ -705,6 +734,12 @@ function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
     const action = body.action || 'appendEntregaEPP';
+
+    if (action && String(action).indexOf('Pesv') !== -1) {
+      const pesvRes = handlePesvPostAction_(action, body);
+      return ContentService.createTextOutput(JSON.stringify(pesvRes))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
 
     if (action === 'appendEmergencyRow' || action === 'deleteEmergencyRow') {
       const emSs = getEmergencySpreadsheet_(body.spreadsheetId || '');
@@ -1046,6 +1081,452 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ============================================================================
+// MÓDULO PESV (MG MOVILIDAD SEGURA) EN SCRIPT UNIFICADO
+// ============================================================================
+const PESV_FILES_SUBFOLDER = 'PESV_Documentos_Archivos';
+const PESV_DEFAULT_AREAS_LIST = [
+  'Alstroemerias', 'Bombas MIPE', 'Bombas MIRFE', 'MIRFE', 'MIPE',
+  'Poscosecha', 'Oficinas', 'Gipsophilia', 'Astronovas', 'Cultivo',
+  'Bloques', 'Mantenimiento', 'Riego', 'Fumigación', 'Cuartos fríos',
+  'Bodega', 'Transporte', 'Casino', 'SST'
+];
+
+function getPesvSpreadsheet_(customId) {
+  if (customId) {
+    return SpreadsheetApp.openById(String(customId).trim());
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normalizeSheetName_(active.getName()).indexOf('pesv') !== -1) {
+    return active;
+  }
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const f = files.next();
+    if (f.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      const n = normalizeSheetName_(f.getName());
+      if (n.indexOf('pesv') !== -1 || n.indexOf('movilidad') !== -1) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  }
+  throw new Error('No se encontró el archivo PESV en Drive. Pega la URL o ID de tu archivo en blanco en "Configurar Drive" dentro de PESV.');
+}
+
+function getOrCreatePesvFilesFolder_() {
+  const parent = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const folders = parent.getFoldersByName(PESV_FILES_SUBFOLDER);
+  if (folders.hasNext()) return folders.next();
+  return parent.createFolder(PESV_FILES_SUBFOLDER);
+}
+
+function savePesvFileToDrive_(dataUrl, fileName) {
+  if (!dataUrl || typeof dataUrl !== 'string') return '';
+  if (dataUrl.indexOf('data:') !== 0) return dataUrl;
+  try {
+    const parts = dataUrl.split(',');
+    const meta = parts[0] || '';
+    const base64Data = parts[1];
+    if (!base64Data) return '';
+    const mimeMatch = meta.match(/data:([^;]+);base64/);
+    const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+    const bytes = Utilities.base64Decode(base64Data);
+    const blob = Utilities.newBlob(bytes, mimeType, fileName);
+    const folder = getOrCreatePesvFilesFolder_();
+    const file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return file.getUrl();
+  } catch (err) {
+    return 'Archivo PESV adjunto (Drive)';
+  }
+}
+
+function ensurePesvStructure_(ss) {
+  const specs = [
+    {
+      name: 'Trabajadores',
+      headers: ['ID', 'Cédula', 'Nombre', 'Sede', 'Área', 'Tipo_Usuario', 'Estado', 'Fecha_Registro', 'Última_Actualización']
+    },
+    {
+      name: 'Vehículos',
+      headers: ['ID', 'Sede', 'Tipo_Vehículo', 'Placa', 'Código_Interno', 'Tarjeta_Propiedad', 'ID_Trabajador', 'Cédula_Responsable', 'Nombre_Responsable', 'Área', 'Vencimiento_SOAT', 'Vencimiento_Tecnomecánica', 'Vencimiento_Licencia', 'URL_QR', 'Fecha_Registro']
+    },
+    {
+      name: 'Comparendos_Educativos',
+      headers: ['ID', 'Consecutivo', 'Fecha', 'Hora', 'Sede', 'ID_Trabajador', 'Cédula_Trabajador', 'Nombre_Trabajador', 'ID_Vehículo', 'Placa_o_Código', 'Tipo_Vehículo', 'Lugar_Novedad', 'Hallazgos_No_Cumple', 'Observaciones', 'Estado_Seguimiento', 'Respuestas_Checklist_JSON', 'Fecha_Registro']
+    },
+    {
+      name: 'Documentos_Vehículos',
+      headers: ['ID', 'Sede', 'ID_Vehículo', 'Placa_o_Código', 'Cédula_Responsable', 'Nombre_Responsable', 'Nombre_Documento', 'Número_Documento', 'Fecha_Expedición', 'Fecha_Vencimiento', 'Estado_Vigencia', 'Archivo_Drive_URL', 'Fecha_Registro']
+    },
+    {
+      name: 'Áreas',
+      headers: ['ID', 'Nombre_Área', 'Activo']
+    }
+  ];
+
+  const created = [];
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    let sh = findSheet_(ss, [spec.name]);
+    if (!sh) {
+      sh = ss.insertSheet(spec.name);
+      created.push(spec.name);
+    }
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+      sh.getRange(1, 1, 1, spec.headers.length)
+        .setBackground('#0A2958')
+        .setFontColor('#FFFFFF')
+        .setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+  }
+
+  const areaSh = findSheet_(ss, ['Áreas', 'Areas']);
+  if (areaSh && areaSh.getLastRow() < 2) {
+    const areaRows = PESV_DEFAULT_AREAS_LIST.map(function (nombre, idx) {
+      return ['area-pesv-' + (idx + 1), nombre, 'SI'];
+    });
+    areaSh.getRange(2, 1, areaRows.length, 3).setValues(areaRows);
+  }
+
+  let resumenSh = findSheet_(ss, ['Resumen_PESV', 'Resumen']);
+  if (!resumenSh) {
+    resumenSh = ss.insertSheet('Resumen_PESV', 0);
+    created.unshift('Resumen_PESV');
+  }
+  if (resumenSh.getLastRow() === 0) {
+    const resumenRows = [
+      ['MG CONSULTORES S.A.S. — BASE DE DATOS PESV (MOVILIDAD SEGURA)', '', '', '', '', '', '', '', ''],
+      ['Sede', 'Trabajadores Activos', 'Carros', 'Motocicletas', 'Moto Eléctrica', 'Patineta Eléctrica', 'Bicicletas', 'Total Vehículos', 'Comparendos'],
+      ['HA', '=COUNTIFS(Trabajadores!D:D,"HA",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Bicicleta")', '=SUM(C3:G3)', '=COUNTIF(Comparendos_Educativos!E:E,"HA")'],
+      ['SC', '=COUNTIFS(Trabajadores!D:D,"SC",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Bicicleta")', '=SUM(C4:G4)', '=COUNTIF(Comparendos_Educativos!E:E,"SC")'],
+      ['MG', '=COUNTIFS(Trabajadores!D:D,"MG",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Bicicleta")', '=SUM(C5:G5)', '=COUNTIF(Comparendos_Educativos!E:E,"MG")'],
+      ['TOTAL MG', '=SUM(B3:B5)', '=SUM(C3:C5)', '=SUM(D3:D5)', '=SUM(E3:E5)', '=SUM(F3:F5)', '=SUM(G3:G5)', '=SUM(H3:H5)', '=SUM(I3:I5)']
+    ];
+    resumenSh.getRange(1, 1, resumenRows.length, 9).setValues(resumenRows);
+    resumenSh.getRange(1, 1, 1, 9).merge().setBackground('#0A2958').setFontColor('#FFFFFF').setFontWeight('bold').setFontSize(12);
+    resumenSh.getRange(2, 1, 1, 9).setBackground('#E60000').setFontColor('#FFFFFF').setFontWeight('bold');
+    resumenSh.getRange(6, 1, 1, 9).setBackground('#EFF6FF').setFontWeight('bold');
+  }
+
+  // Eliminar "Hoja 1" o "Sheet1" vacía si ya se crearon las hojas PESV
+  const blankSheet = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
+  if (blankSheet && ss.getSheets().length > 1 && blankSheet.getLastRow() === 0) {
+    ss.deleteSheet(blankSheet);
+  }
+
+  return created;
+}
+
+function readPesvWorkbook_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const wSh = findSheet_(ss, ['Trabajadores']);
+  const vSh = findSheet_(ss, ['Vehículos', 'Vehiculos']);
+  const tSh = findSheet_(ss, ['Comparendos_Educativos', 'Comparendos']);
+  const dSh = findSheet_(ss, ['Documentos_Vehículos', 'Documentos']);
+  const aSh = findSheet_(ss, ['Áreas', 'Areas']);
+
+  const workers = [];
+  if (wSh && wSh.getLastRow() >= 2) {
+    const rows = wSh.getRange(2, 1, wSh.getLastRow() - 1, Math.max(wSh.getLastColumn(), 9)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[1] && !r[2]) return;
+      workers.push({
+        id: String(r[0] || '').trim(),
+        cedula: String(r[1] || '').trim(),
+        nombre: String(r[2] || '').trim(),
+        sede: String(r[3] || 'HA').trim(),
+        area: String(r[4] || '').trim(),
+        tipo_usuario: String(r[5] || 'Trabajador').trim(),
+        estado: String(r[6] || 'Activo').trim(),
+        created_at: r[7] ? String(r[7]) : '',
+        updated_at: r[8] ? String(r[8]) : '',
+      });
+    });
+  }
+
+  const vehicles = [];
+  if (vSh && vSh.getLastRow() >= 2) {
+    const rows = vSh.getRange(2, 1, vSh.getLastRow() - 1, Math.max(vSh.getLastColumn(), 15)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[2]) return;
+      vehicles.push({
+        id: String(r[0] || '').trim(),
+        sede: String(r[1] || 'HA').trim(),
+        tipo: String(r[2] || 'Carro').trim(),
+        placa: r[3] ? String(r[3]).trim() : null,
+        codigo_interno: r[4] ? String(r[4]).trim() : null,
+        tarjeta_propiedad: r[5] ? String(r[5]).trim() : null,
+        trabajador_id: String(r[6] || '').trim(),
+        cedula_responsable: String(r[7] || '').trim(),
+        area: String(r[9] || '').trim(),
+        soat_vencimiento: r[10] ? formatDateISO_(r[10], tz) : null,
+        tecnomecanica_vencimiento: r[11] ? formatDateISO_(r[11], tz) : null,
+        licencia_vencimiento: r[12] ? formatDateISO_(r[12], tz) : null,
+        created_at: r[14] ? String(r[14]) : '',
+      });
+    });
+  }
+
+  const tickets = [];
+  if (tSh && tSh.getLastRow() >= 2) {
+    const rows = tSh.getRange(2, 1, tSh.getLastRow() - 1, Math.max(tSh.getLastColumn(), 17)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[1]) return;
+      let respuestas = {};
+      try { if (r[15]) respuestas = JSON.parse(String(r[15])); } catch (err) { respuestas = {}; }
+      const hallStr = String(r[12] || '').trim();
+      tickets.push({
+        id: String(r[0] || '').trim(),
+        consecutivo: String(r[1] || '').trim(),
+        fecha: formatDateISO_(r[2], tz),
+        hora: r[3] ? String(r[3]).trim() : null,
+        sede: String(r[4] || 'HA').trim(),
+        trabajador_id: String(r[5] || '').trim(),
+        vehiculo_id: String(r[8] || '').trim(),
+        lugar: r[11] ? String(r[11]).trim() : null,
+        hallazgos: hallStr ? hallStr.split(' | ').filter(Boolean) : [],
+        observaciones: r[13] ? String(r[13]).trim() : null,
+        estado_seguimiento: String(r[14] || 'Pendiente').trim(),
+        respuestas: respuestas,
+        created_at: r[16] ? String(r[16]) : '',
+      });
+    });
+  }
+
+  const docs = [];
+  if (dSh && dSh.getLastRow() >= 2) {
+    const rows = dSh.getRange(2, 1, dSh.getLastRow() - 1, Math.max(dSh.getLastColumn(), 13)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[6]) return;
+      docs.push({
+        id: String(r[0] || '').trim(),
+        sede: String(r[1] || 'HA').trim(),
+        vehiculo_id: String(r[2] || '').trim(),
+        nombre_documento: String(r[6] || '').trim(),
+        numero_documento: r[7] ? String(r[7]).trim() : null,
+        fecha_expedicion: r[8] ? formatDateISO_(r[8], tz) : null,
+        fecha_vencimiento: r[9] ? formatDateISO_(r[9], tz) : null,
+        archivo_path: String(r[11] || '').trim(),
+        created_at: r[12] ? String(r[12]) : '',
+      });
+    });
+  }
+
+  const areas = [];
+  if (aSh && aSh.getLastRow() >= 2) {
+    const rows = aSh.getRange(2, 1, aSh.getLastRow() - 1, Math.max(aSh.getLastColumn(), 3)).getValues();
+    rows.forEach(function (r) {
+      const nombre = String(r[1] || '').trim();
+      const act = String(r[2] || 'SI').trim().toUpperCase();
+      if (!nombre || act === 'NO' || act === 'FALSE') return;
+      areas.push({
+        id: String(r[0] || nombre).trim(),
+        nombre: nombre,
+        activo: true,
+      });
+    });
+  }
+
+  return {
+    workers: workers,
+    vehicles: vehicles.reverse(),
+    tickets: tickets.reverse(),
+    docs: docs,
+    areas: areas,
+  };
+}
+
+function upsertPesvSheetRow_(sheet, idValue, rowValues) {
+  const lastRow = sheet.getLastRow();
+  let targetRow = -1;
+  if (idValue && lastRow >= 2) {
+    const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() === String(idValue).trim()) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+  if (targetRow !== -1) {
+    sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+    targetRow = sheet.getLastRow();
+  }
+  return targetRow;
+}
+
+function handlePesvPostAction_(action, body) {
+  const ss = getPesvSpreadsheet_(body.spreadsheetId || '');
+  ensurePesvStructure_(ss);
+  const nowIso = new Date().toISOString();
+
+  if (action === 'setupPesvSheets') {
+    return {
+      success: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetName: ss.getName(),
+      message: 'Base de datos PESV creada y verificada en "' + ss.getName() + '".',
+    };
+  }
+
+  if (action === 'savePesvWorker') {
+    const sh = findSheet_(ss, ['Trabajadores']);
+    const w = body.worker || {};
+    const row = [
+      String(w.id || ''),
+      String(w.cedula || ''),
+      String(w.nombre || ''),
+      String(w.sede || 'HA'),
+      String(w.area || ''),
+      String(w.tipo_usuario || 'Trabajador'),
+      String(w.estado || 'Activo'),
+      String(w.created_at || nowIso),
+      nowIso,
+    ];
+    const r = upsertPesvSheetRow_(sh, w.id, row);
+    return { success: true, row: r, message: 'Trabajador guardado en Google Drive.' };
+  }
+
+  if (action === 'togglePesvWorkerState') {
+    const sh = findSheet_(ss, ['Trabajadores']);
+    const lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || '').trim() === String(body.workerId || '').trim()) {
+          sh.getRange(i + 2, 7).setValue(String(body.nextState || 'Activo'));
+          sh.getRange(i + 2, 9).setValue(nowIso);
+          break;
+        }
+      }
+    }
+    return { success: true, message: 'Estado actualizado en Drive.' };
+  }
+
+  if (action === 'deletePesvWorker') {
+    const sh = findSheet_(ss, ['Trabajadores']);
+    const lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || '').trim() === String(body.workerId || '').trim()) {
+          sh.deleteRow(i + 2);
+          break;
+        }
+      }
+    }
+    return { success: true, message: 'Trabajador eliminado de Drive.' };
+  }
+
+  if (action === 'savePesvVehicle') {
+    const sh = findSheet_(ss, ['Vehículos', 'Vehiculos']);
+    const v = body.vehicle || {};
+    const row = [
+      String(v.id || ''),
+      String(v.sede || 'HA'),
+      String(v.tipo || ''),
+      String(v.placa || ''),
+      String(v.codigo_interno || ''),
+      String(v.tarjeta_propiedad || ''),
+      String(v.trabajador_id || ''),
+      String(v.cedula_responsable || ''),
+      String(body.workerName || ''),
+      String(v.area || ''),
+      formatDateSheets_(v.soat_vencimiento || ''),
+      formatDateSheets_(v.tecnomecanica_vencimiento || ''),
+      formatDateSheets_(v.licencia_vencimiento || ''),
+      String(body.qrUrl || ''),
+      String(v.created_at || nowIso),
+    ];
+    const r = upsertPesvSheetRow_(sh, v.id, row);
+    return { success: true, row: r, message: 'Vehículo guardado en Google Drive.' };
+  }
+
+  if (action === 'savePesvTicket') {
+    const sh = findSheet_(ss, ['Comparendos_Educativos', 'Comparendos']);
+    const t = body.ticket || {};
+    const hall = Array.isArray(t.hallazgos) ? t.hallazgos.join(' | ') : '';
+    const row = [
+      String(t.id || ''),
+      String(t.consecutivo || ''),
+      formatDateSheets_(t.fecha || ''),
+      String(t.hora || ''),
+      String(t.sede || 'HA'),
+      String(t.trabajador_id || ''),
+      String(body.workerCedula || ''),
+      String(body.workerName || ''),
+      String(t.vehiculo_id || ''),
+      String(body.vehicleLabel || ''),
+      String(body.vehicleType || ''),
+      String(t.lugar || ''),
+      hall,
+      String(t.observaciones || ''),
+      String(t.estado_seguimiento || 'Pendiente'),
+      JSON.stringify(t.respuestas || {}),
+      String(t.created_at || nowIso),
+    ];
+    const r = upsertPesvSheetRow_(sh, t.id, row);
+    return { success: true, row: r, message: 'Comparendo guardado en Google Drive.' };
+  }
+
+  if (action === 'savePesvDocument') {
+    const sh = findSheet_(ss, ['Documentos_Vehículos', 'Documentos']);
+    const d = body.doc || {};
+    let fileUrl = String(d.archivo_path || '');
+    if (body.fileDataUrl && String(body.fileDataUrl).indexOf('data:') === 0) {
+      fileUrl = savePesvFileToDrive_(body.fileDataUrl, String(body.fileName || ('PESV_' + Date.now())));
+    }
+    const row = [
+      String(d.id || ''),
+      String(d.sede || 'HA'),
+      String(d.vehiculo_id || ''),
+      String(body.vehicleLabel || ''),
+      String(body.workerCedula || ''),
+      String(body.workerName || ''),
+      String(d.nombre_documento || ''),
+      String(d.numero_documento || ''),
+      formatDateSheets_(d.fecha_expedicion || ''),
+      formatDateSheets_(d.fecha_vencimiento || ''),
+      String(body.statusLabel || 'Vigente'),
+      fileUrl,
+      String(d.created_at || nowIso),
+    ];
+    const r = upsertPesvSheetRow_(sh, d.id, row);
+    return { success: true, row: r, fileUrl: fileUrl, message: 'Documento guardado en Google Drive.' };
+  }
+
+  if (action === 'savePesvArea') {
+    const sh = findSheet_(ss, ['Áreas', 'Areas']);
+    const a = body.area || {};
+    const row = [String(a.id || ''), String(a.nombre || ''), 'SI'];
+    const r = upsertPesvSheetRow_(sh, a.id, row);
+    return { success: true, row: r, message: 'Área guardada en Google Drive.' };
+  }
+
+  if (action === 'disablePesvArea') {
+    const sh = findSheet_(ss, ['Áreas', 'Areas']);
+    const lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || '').trim() === String(body.areaId || '').trim()) {
+          sh.getRange(i + 2, 3).setValue('NO');
+          break;
+        }
+      }
+    }
+    return { success: true, message: 'Área desactivada en Google Drive.' };
+  }
+
+  throw new Error('Acción PESV no reconocida: ' + action);
 }
 `;
 
@@ -1393,3 +1874,509 @@ function doPost(e) {
   }
 }
 `;
+
+export const PESV_APPS_SCRIPT_CODE = `// ============================================================================
+// GOOGLE APPS SCRIPT - BASE DE DATOS PESV (MG MOVILIDAD SEGURA) EN DRIVE
+// MG Consultores S.A.S. - Sistema SG-SST
+// Pégalo en Extensiones -> Apps Script dentro de tu archivo PESV en Drive.
+// Al ejecutarse por primera vez, crea automáticamente todas las hojas y columnas.
+// ============================================================================
+
+const DRIVE_FOLDER_ID = '1LrtkMgzlxsTz9j_jX-bIATPK5CmF0DV7';
+const PESV_FILES_SUBFOLDER = 'PESV_Documentos_Archivos';
+const PESV_DEFAULT_AREAS_LIST = [
+  'Alstroemerias', 'Bombas MIPE', 'Bombas MIRFE', 'MIRFE', 'MIPE',
+  'Poscosecha', 'Oficinas', 'Gipsophilia', 'Astronovas', 'Cultivo',
+  'Bloques', 'Mantenimiento', 'Riego', 'Fumigación', 'Cuartos fríos',
+  'Bodega', 'Transporte', 'Casino', 'SST'
+];
+
+function getPesvSpreadsheet_(customId) {
+  if (customId) {
+    return SpreadsheetApp.openById(String(customId).trim());
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  throw new Error('Vincula el script desde tu archivo de Google Sheets PESV o indica el ID del archivo.');
+}
+
+function normalizeName_(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[´'’]/g, '')
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function findSheetByName_(ss, candidates) {
+  const sheets = ss.getSheets();
+  for (let c = 0; c < candidates.length; c++) {
+    const exact = ss.getSheetByName(candidates[c]);
+    if (exact) return exact;
+  }
+  const normCandidates = candidates.map(normalizeName_);
+  for (let i = 0; i < sheets.length; i++) {
+    if (normCandidates.indexOf(normalizeName_(sheets[i].getName())) !== -1) {
+      return sheets[i];
+    }
+  }
+  return null;
+}
+
+function formatDateISO_(val, tz) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  const str = String(val).trim();
+  const dmy = str.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);
+  if (dmy) {
+    return dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
+  }
+  return str;
+}
+
+function formatDateSheets_(fechaStr) {
+  if (!fechaStr) return '';
+  const str = String(fechaStr).trim();
+  const ymd = str.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+  if (ymd) {
+    return ymd[3] + '/' + ymd[2] + '/' + ymd[1];
+  }
+  return str;
+}
+
+function getOrCreatePesvFilesFolder_() {
+  const parent = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const folders = parent.getFoldersByName(PESV_FILES_SUBFOLDER);
+  if (folders.hasNext()) return folders.next();
+  return parent.createFolder(PESV_FILES_SUBFOLDER);
+}
+
+function savePesvFileToDrive_(dataUrl, fileName) {
+  if (!dataUrl || typeof dataUrl !== 'string') return '';
+  if (dataUrl.indexOf('data:') !== 0) return dataUrl;
+  try {
+    const parts = dataUrl.split(',');
+    const meta = parts[0] || '';
+    const base64Data = parts[1];
+    if (!base64Data) return '';
+    const mimeMatch = meta.match(/data:([^;]+);base64/);
+    const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+    const bytes = Utilities.base64Decode(base64Data);
+    const blob = Utilities.newBlob(bytes, mimeType, fileName);
+    const folder = getOrCreatePesvFilesFolder_();
+    const file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return file.getUrl();
+  } catch (err) {
+    return 'Archivo PESV adjunto (Drive)';
+  }
+}
+
+function ensurePesvStructure_(ss) {
+  const specs = [
+    {
+      name: 'Trabajadores',
+      headers: ['ID', 'Cédula', 'Nombre', 'Sede', 'Área', 'Tipo_Usuario', 'Estado', 'Fecha_Registro', 'Última_Actualización']
+    },
+    {
+      name: 'Vehículos',
+      headers: ['ID', 'Sede', 'Tipo_Vehículo', 'Placa', 'Código_Interno', 'Tarjeta_Propiedad', 'ID_Trabajador', 'Cédula_Responsable', 'Nombre_Responsable', 'Área', 'Vencimiento_SOAT', 'Vencimiento_Tecnomecánica', 'Vencimiento_Licencia', 'URL_QR', 'Fecha_Registro']
+    },
+    {
+      name: 'Comparendos_Educativos',
+      headers: ['ID', 'Consecutivo', 'Fecha', 'Hora', 'Sede', 'ID_Trabajador', 'Cédula_Trabajador', 'Nombre_Trabajador', 'ID_Vehículo', 'Placa_o_Código', 'Tipo_Vehículo', 'Lugar_Novedad', 'Hallazgos_No_Cumple', 'Observaciones', 'Estado_Seguimiento', 'Respuestas_Checklist_JSON', 'Fecha_Registro']
+    },
+    {
+      name: 'Documentos_Vehículos',
+      headers: ['ID', 'Sede', 'ID_Vehículo', 'Placa_o_Código', 'Cédula_Responsable', 'Nombre_Responsable', 'Nombre_Documento', 'Número_Documento', 'Fecha_Expedición', 'Fecha_Vencimiento', 'Estado_Vigencia', 'Archivo_Drive_URL', 'Fecha_Registro']
+    },
+    {
+      name: 'Áreas',
+      headers: ['ID', 'Nombre_Área', 'Activo']
+    }
+  ];
+
+  const created = [];
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    let sh = findSheetByName_(ss, [spec.name]);
+    if (!sh) {
+      sh = ss.insertSheet(spec.name);
+      created.push(spec.name);
+    }
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+      sh.getRange(1, 1, 1, spec.headers.length)
+        .setBackground('#0A2958')
+        .setFontColor('#FFFFFF')
+        .setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+  }
+
+  const areaSh = findSheetByName_(ss, ['Áreas', 'Areas']);
+  if (areaSh && areaSh.getLastRow() < 2) {
+    const areaRows = PESV_DEFAULT_AREAS_LIST.map(function (nombre, idx) {
+      return ['area-pesv-' + (idx + 1), nombre, 'SI'];
+    });
+    areaSh.getRange(2, 1, areaRows.length, 3).setValues(areaRows);
+  }
+
+  let resumenSh = findSheetByName_(ss, ['Resumen_PESV', 'Resumen']);
+  if (!resumenSh) {
+    resumenSh = ss.insertSheet('Resumen_PESV', 0);
+    created.unshift('Resumen_PESV');
+  }
+  if (resumenSh.getLastRow() === 0) {
+    const resumenRows = [
+      ['MG CONSULTORES S.A.S. — BASE DE DATOS PESV (MOVILIDAD SEGURA)', '', '', '', '', '', '', '', ''],
+      ['Sede', 'Trabajadores Activos', 'Carros', 'Motocicletas', 'Moto Eléctrica', 'Patineta Eléctrica', 'Bicicletas', 'Total Vehículos', 'Comparendos'],
+      ['HA', '=COUNTIFS(Trabajadores!D:D,"HA",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"HA",Vehículos!C:C,"Bicicleta")', '=SUM(C3:G3)', '=COUNTIF(Comparendos_Educativos!E:E,"HA")'],
+      ['SC', '=COUNTIFS(Trabajadores!D:D,"SC",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"SC",Vehículos!C:C,"Bicicleta")', '=SUM(C4:G4)', '=COUNTIF(Comparendos_Educativos!E:E,"SC")'],
+      ['MG', '=COUNTIFS(Trabajadores!D:D,"MG",Trabajadores!G:G,"Activo")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Carro")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Motocicleta")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Motocicleta eléctrica")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Patineta eléctrica")', '=COUNTIFS(Vehículos!B:B,"MG",Vehículos!C:C,"Bicicleta")', '=SUM(C5:G5)', '=COUNTIF(Comparendos_Educativos!E:E,"MG")'],
+      ['TOTAL MG', '=SUM(B3:B5)', '=SUM(C3:C5)', '=SUM(D3:D5)', '=SUM(E3:E5)', '=SUM(F3:F5)', '=SUM(G3:G5)', '=SUM(H3:H5)', '=SUM(I3:I5)']
+    ];
+    resumenSh.getRange(1, 1, resumenRows.length, 9).setValues(resumenRows);
+    resumenSh.getRange(1, 1, 1, 9).merge().setBackground('#0A2958').setFontColor('#FFFFFF').setFontWeight('bold').setFontSize(12);
+    resumenSh.getRange(2, 1, 1, 9).setBackground('#E60000').setFontColor('#FFFFFF').setFontWeight('bold');
+    resumenSh.getRange(6, 1, 1, 9).setBackground('#EFF6FF').setFontWeight('bold');
+  }
+
+  const blankSheet = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
+  if (blankSheet && ss.getSheets().length > 1 && blankSheet.getLastRow() === 0) {
+    ss.deleteSheet(blankSheet);
+  }
+
+  return created;
+}
+
+function readPesvWorkbook_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const wSh = findSheetByName_(ss, ['Trabajadores']);
+  const vSh = findSheetByName_(ss, ['Vehículos', 'Vehiculos']);
+  const tSh = findSheetByName_(ss, ['Comparendos_Educativos', 'Comparendos']);
+  const dSh = findSheetByName_(ss, ['Documentos_Vehículos', 'Documentos']);
+  const aSh = findSheetByName_(ss, ['Áreas', 'Areas']);
+
+  const workers = [];
+  if (wSh && wSh.getLastRow() >= 2) {
+    const rows = wSh.getRange(2, 1, wSh.getLastRow() - 1, Math.max(wSh.getLastColumn(), 9)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[1] && !r[2]) return;
+      workers.push({
+        id: String(r[0] || '').trim(),
+        cedula: String(r[1] || '').trim(),
+        nombre: String(r[2] || '').trim(),
+        sede: String(r[3] || 'HA').trim(),
+        area: String(r[4] || '').trim(),
+        tipo_usuario: String(r[5] || 'Trabajador').trim(),
+        estado: String(r[6] || 'Activo').trim(),
+        created_at: r[7] ? String(r[7]) : '',
+        updated_at: r[8] ? String(r[8]) : '',
+      });
+    });
+  }
+
+  const vehicles = [];
+  if (vSh && vSh.getLastRow() >= 2) {
+    const rows = vSh.getRange(2, 1, vSh.getLastRow() - 1, Math.max(vSh.getLastColumn(), 15)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[2]) return;
+      vehicles.push({
+        id: String(r[0] || '').trim(),
+        sede: String(r[1] || 'HA').trim(),
+        tipo: String(r[2] || 'Carro').trim(),
+        placa: r[3] ? String(r[3]).trim() : null,
+        codigo_interno: r[4] ? String(r[4]).trim() : null,
+        tarjeta_propiedad: r[5] ? String(r[5]).trim() : null,
+        trabajador_id: String(r[6] || '').trim(),
+        cedula_responsable: String(r[7] || '').trim(),
+        area: String(r[9] || '').trim(),
+        soat_vencimiento: r[10] ? formatDateISO_(r[10], tz) : null,
+        tecnomecanica_vencimiento: r[11] ? formatDateISO_(r[11], tz) : null,
+        licencia_vencimiento: r[12] ? formatDateISO_(r[12], tz) : null,
+        created_at: r[14] ? String(r[14]) : '',
+      });
+    });
+  }
+
+  const tickets = [];
+  if (tSh && tSh.getLastRow() >= 2) {
+    const rows = tSh.getRange(2, 1, tSh.getLastRow() - 1, Math.max(tSh.getLastColumn(), 17)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[1]) return;
+      let respuestas = {};
+      try { if (r[15]) respuestas = JSON.parse(String(r[15])); } catch (err) { respuestas = {}; }
+      const hallStr = String(r[12] || '').trim();
+      tickets.push({
+        id: String(r[0] || '').trim(),
+        consecutivo: String(r[1] || '').trim(),
+        fecha: formatDateISO_(r[2], tz),
+        hora: r[3] ? String(r[3]).trim() : null,
+        sede: String(r[4] || 'HA').trim(),
+        trabajador_id: String(r[5] || '').trim(),
+        vehiculo_id: String(r[8] || '').trim(),
+        lugar: r[11] ? String(r[11]).trim() : null,
+        hallazgos: hallStr ? hallStr.split(' | ').filter(Boolean) : [],
+        observaciones: r[13] ? String(r[13]).trim() : null,
+        estado_seguimiento: String(r[14] || 'Pendiente').trim(),
+        respuestas: respuestas,
+        created_at: r[16] ? String(r[16]) : '',
+      });
+    });
+  }
+
+  const docs = [];
+  if (dSh && dSh.getLastRow() >= 2) {
+    const rows = dSh.getRange(2, 1, dSh.getLastRow() - 1, Math.max(dSh.getLastColumn(), 13)).getValues();
+    rows.forEach(function (r) {
+      if (!r[0] && !r[6]) return;
+      docs.push({
+        id: String(r[0] || '').trim(),
+        sede: String(r[1] || 'HA').trim(),
+        vehiculo_id: String(r[2] || '').trim(),
+        nombre_documento: String(r[6] || '').trim(),
+        numero_documento: r[7] ? String(r[7]).trim() : null,
+        fecha_expedicion: r[8] ? formatDateISO_(r[8], tz) : null,
+        fecha_vencimiento: r[9] ? formatDateISO_(r[9], tz) : null,
+        archivo_path: String(r[11] || '').trim(),
+        created_at: r[12] ? String(r[12]) : '',
+      });
+    });
+  }
+
+  const areas = [];
+  if (aSh && aSh.getLastRow() >= 2) {
+    const rows = aSh.getRange(2, 1, aSh.getLastRow() - 1, Math.max(aSh.getLastColumn(), 3)).getValues();
+    rows.forEach(function (r) {
+      const nombre = String(r[1] || '').trim();
+      const act = String(r[2] || 'SI').trim().toUpperCase();
+      if (!nombre || act === 'NO' || act === 'FALSE') return;
+      areas.push({
+        id: String(r[0] || nombre).trim(),
+        nombre: nombre,
+        activo: true,
+      });
+    });
+  }
+
+  return {
+    workers: workers,
+    vehicles: vehicles.reverse(),
+    tickets: tickets.reverse(),
+    docs: docs,
+    areas: areas,
+  };
+}
+
+function upsertPesvRow_(sheet, idValue, rowValues) {
+  const lastRow = sheet.getLastRow();
+  let targetRow = -1;
+  if (idValue && lastRow >= 2) {
+    const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (String(ids[i][0] || '').trim() === String(idValue).trim()) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+  if (targetRow !== -1) {
+    sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+    targetRow = sheet.getLastRow();
+  }
+  return targetRow;
+}
+
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getPesvData';
+    const customId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+    const ss = getPesvSpreadsheet_(customId);
+    const createdSheets = ensurePesvStructure_(ss);
+
+    if (action === 'ping' || action === 'setupPesvSheets') {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        app: 'MG MOVILIDAD SEGURA · PESV',
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        createdSheets: createdSheets,
+        sheets: ss.getSheets().map(function (s) { return s.getName(); }),
+        message: 'Base PESV creada y lista en "' + ss.getName() + '".',
+        timestamp: new Date().toISOString(),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const payload = readPesvWorkbook_(ss);
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetName: ss.getName(),
+      workers: payload.workers,
+      vehicles: payload.vehicles,
+      tickets: payload.tickets,
+      docs: payload.docs,
+      areas: payload.areas,
+      timestamp: new Date().toISOString(),
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      message: err.message || String(err),
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    const action = body.action || 'setupPesvSheets';
+    const ss = getPesvSpreadsheet_(body.spreadsheetId || '');
+    ensurePesvStructure_(ss);
+    const nowIso = new Date().toISOString();
+
+    if (action === 'setupPesvSheets') {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        message: 'Base PESV creada y verificada en "' + ss.getName() + '".',
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'savePesvWorker') {
+      const sh = findSheetByName_(ss, ['Trabajadores']);
+      const w = body.worker || {};
+      const row = [
+        String(w.id || ''), String(w.cedula || ''), String(w.nombre || ''),
+        String(w.sede || 'HA'), String(w.area || ''), String(w.tipo_usuario || 'Trabajador'),
+        String(w.estado || 'Activo'), String(w.created_at || nowIso), nowIso,
+      ];
+      const r = upsertPesvRow_(sh, w.id, row);
+      return ContentService.createTextOutput(JSON.stringify({ success: true, row: r, message: 'Trabajador guardado en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'togglePesvWorkerState') {
+      const sh = findSheetByName_(ss, ['Trabajadores']);
+      const lastRow = sh.getLastRow();
+      if (lastRow >= 2) {
+        const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+        for (let i = 0; i < ids.length; i++) {
+          if (String(ids[i][0] || '').trim() === String(body.workerId || '').trim()) {
+            sh.getRange(i + 2, 7).setValue(String(body.nextState || 'Activo'));
+            sh.getRange(i + 2, 9).setValue(nowIso);
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, message: 'Estado actualizado en Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'deletePesvWorker') {
+      const sh = findSheetByName_(ss, ['Trabajadores']);
+      const lastRow = sh.getLastRow();
+      if (lastRow >= 2) {
+        const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+        for (let i = 0; i < ids.length; i++) {
+          if (String(ids[i][0] || '').trim() === String(body.workerId || '').trim()) {
+            sh.deleteRow(i + 2);
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, message: 'Trabajador eliminado de Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'savePesvVehicle') {
+      const sh = findSheetByName_(ss, ['Vehículos', 'Vehiculos']);
+      const v = body.vehicle || {};
+      const row = [
+        String(v.id || ''), String(v.sede || 'HA'), String(v.tipo || ''),
+        String(v.placa || ''), String(v.codigo_interno || ''), String(v.tarjeta_propiedad || ''),
+        String(v.trabajador_id || ''), String(v.cedula_responsable || ''), String(body.workerName || ''),
+        String(v.area || ''), formatDateSheets_(v.soat_vencimiento || ''),
+        formatDateSheets_(v.tecnomecanica_vencimiento || ''), formatDateSheets_(v.licencia_vencimiento || ''),
+        String(body.qrUrl || ''), String(v.created_at || nowIso),
+      ];
+      const r = upsertPesvRow_(sh, v.id, row);
+      return ContentService.createTextOutput(JSON.stringify({ success: true, row: r, message: 'Vehículo guardado en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'savePesvTicket') {
+      const sh = findSheetByName_(ss, ['Comparendos_Educativos', 'Comparendos']);
+      const t = body.ticket || {};
+      const hall = Array.isArray(t.hallazgos) ? t.hallazgos.join(' | ') : '';
+      const row = [
+        String(t.id || ''), String(t.consecutivo || ''), formatDateSheets_(t.fecha || ''),
+        String(t.hora || ''), String(t.sede || 'HA'), String(t.trabajador_id || ''),
+        String(body.workerCedula || ''), String(body.workerName || ''), String(t.vehiculo_id || ''),
+        String(body.vehicleLabel || ''), String(body.vehicleType || ''), String(t.lugar || ''),
+        hall, String(t.observaciones || ''), String(t.estado_seguimiento || 'Pendiente'),
+        JSON.stringify(t.respuestas || {}), String(t.created_at || nowIso),
+      ];
+      const r = upsertPesvRow_(sh, t.id, row);
+      return ContentService.createTextOutput(JSON.stringify({ success: true, row: r, message: 'Comparendo guardado en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'savePesvDocument') {
+      const sh = findSheetByName_(ss, ['Documentos_Vehículos', 'Documentos']);
+      const d = body.doc || {};
+      let fileUrl = String(d.archivo_path || '');
+      if (body.fileDataUrl && String(body.fileDataUrl).indexOf('data:') === 0) {
+        fileUrl = savePesvFileToDrive_(body.fileDataUrl, String(body.fileName || ('PESV_' + Date.now())));
+      }
+      const row = [
+        String(d.id || ''), String(d.sede || 'HA'), String(d.vehiculo_id || ''),
+        String(body.vehicleLabel || ''), String(body.workerCedula || ''), String(body.workerName || ''),
+        String(d.nombre_documento || ''), String(d.numero_documento || ''),
+        formatDateSheets_(d.fecha_expedicion || ''), formatDateSheets_(d.fecha_vencimiento || ''),
+        String(body.statusLabel || 'Vigente'), fileUrl, String(d.created_at || nowIso),
+      ];
+      const r = upsertPesvRow_(sh, d.id, row);
+      return ContentService.createTextOutput(JSON.stringify({ success: true, row: r, fileUrl: fileUrl, message: 'Documento guardado en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'savePesvArea') {
+      const sh = findSheetByName_(ss, ['Áreas', 'Areas']);
+      const a = body.area || {};
+      const r = upsertPesvRow_(sh, a.id, [String(a.id || ''), String(a.nombre || ''), 'SI']);
+      return ContentService.createTextOutput(JSON.stringify({ success: true, row: r, message: 'Área guardada en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'disablePesvArea') {
+      const sh = findSheetByName_(ss, ['Áreas', 'Areas']);
+      const lastRow = sh.getLastRow();
+      if (lastRow >= 2) {
+        const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+        for (let i = 0; i < ids.length; i++) {
+          if (String(ids[i][0] || '').trim() === String(body.areaId || '').trim()) {
+            sh.getRange(i + 2, 3).setValue('NO');
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true, message: 'Área desactivada en Google Drive.' })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    throw new Error('Acción no reconocida: ' + action);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      message: err.message || String(err),
+    })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+`;
+

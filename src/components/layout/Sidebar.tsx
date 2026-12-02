@@ -6,8 +6,8 @@ import {
   LogOut,
   X,
   Building2,
-  User,
-  Sparkles,
+  LayoutDashboard,
+  Car,
   Flame,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
@@ -32,7 +32,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const INACTIVE_MODULES = [
     { id: 'salud', nombre: 'Salud', submenus: ['Agenda Médica', 'Atenciones en Campo', 'Pausas Saludables', 'Reporte Salud'] },
-    { id: 'pesv', nombre: 'PESV', submenus: ['Chequeo Vehículos'] },
     { id: 'personal_otros', nombre: 'Personal (Otros)', submenus: ['Condiciones Inseguras', 'PAT_SST'] },
     { id: '5s', nombre: '5S', submenus: ['Orden y Aseo'] },
     { id: 'contratistas', nombre: 'Contratistas', submenus: ['Seguimiento Contratistas', 'Selección Contratistas'] },
@@ -85,10 +84,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              {/* Entrega EPP's - Primary Target */}
+              {/* Dashboard SST - Analytics & KPIs */}
+              <button
+                onClick={() => onNavigate('dashboard_sst')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                  activeView === 'dashboard_sst'
+                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
+                    : 'text-white bg-white/10 hover:bg-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <LayoutDashboard className="h-4 w-4 text-sky-300 flex-shrink-0" />
+                  <div className="text-left">
+                    <div className="leading-tight">Dashboard SST</div>
+                    <div className="text-[11px] opacity-90 font-normal">Gráficas y KPIs</div>
+                  </div>
+                </div>
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                  Activo
+                </span>
+              </button>
+
+              {/* Entrega EPP's */}
               <button
                 onClick={() => onNavigate('epp_delivery')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
                   activeView === 'epp_delivery'
                     ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
                     : 'text-white bg-white/10 hover:bg-white/20'
@@ -109,7 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {/* Inspección Emergencias */}
               <button
                 onClick={() => onNavigate('emergencias')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
                   activeView === 'emergencias'
                     ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
                     : 'text-white bg-white/10 hover:bg-white/20'
@@ -120,6 +140,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="text-left">
                     <div className="leading-tight">Inspección Emergencias</div>
                     <div className="text-[11px] opacity-90 font-normal">Extintores y Equipos</div>
+                  </div>
+                </div>
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                  Activo
+                </span>
+              </button>
+
+              {/* PESV - MG Movilidad Segura */}
+              <button
+                onClick={() => onNavigate('pesv')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                  activeView === 'pesv'
+                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
+                    : 'text-white bg-white/10 hover:bg-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Car className="h-4 w-4 text-amber-300 flex-shrink-0" />
+                  <div className="text-left">
+                    <div className="leading-tight">PESV</div>
+                    <div className="text-[11px] opacity-90 font-normal">Movilidad Segura</div>
                   </div>
                 </div>
                 <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">

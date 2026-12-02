@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b4e">
+  <title>MG MOVILIDAD SEGURA</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="logo_mg.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="loginScreen" class="login-wrap">
+    <section class="login-card">
+      <img src="logo_mg.png" class="login-logo" alt="MG Consultores S.A.S.">
+      <h1>MG MOVILIDAD SEGURA</h1>
+      <p>Plan Estratégico de Seguridad Vial · MG CONSULTORES S.A.S.</p>
+      <form id="loginForm">
+        <label>Correo electrónico<input id="email" type="email" required autocomplete="username"></label>
+        <label>Contraseña<input id="password" type="password" required autocomplete="current-password"></label>
+        <button class="primary full" type="submit">Ingresar</button>
+      </form>
+      <p class="hint">El acceso se habilita con usuarios creados por el administrador en Supabase.</p>
+      <div id="loginError" class="error"></div>
+    </section>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand"><img src="logo_mg.png" alt="MG"><div><b>MG MOVILIDAD</b><small>SEGURA</small></div></div>
+      <div class="userbox"><span id="userEmail"></span><button id="logoutBtn" class="link-btn">Cerrar sesión</button></div>
+      <nav id="nav">
+        <button data-view="dashboard" class="nav-btn active">▦ <span>Panel principal</span></button>
+        <button data-view="workers" class="nav-btn">♙ <span>Trabajadores</span></button>
+        <button data-view="vehicles" class="nav-btn">▣ <span>Vehículos</span></button>
+        <button data-view="tickets" class="nav-btn">⚑ <span>Comparendos educativos</span></button>
+        <button data-view="documents" class="nav-btn">▤ <span>Documentos y alertas</span></button>
+        <button data-view="lookup" class="nav-btn">⌕ <span>Consulta de vehículos</span></button>
+        <button data-view="areas" class="nav-btn hidden">▤ <span>Administrar áreas</span></button>
+      </nav>
+      <div class="sidebar-foot">Una plataforma · Tres sedes · Información centralizada</div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">MG CONSULTORES S.A.S.</div><h2 id="viewTitle">Panel principal</h2></div>
+        <div class="top-actions"><label class="sede-filter">Sede <select id="globalSede"><option value="TODAS">Todas</option><option>HA</option><option>SC</option><option>MG</option></select></label><span class="sync"><i></i> Sincronización en nube</span></div>
+      </header>
+      <div id="notice" class="notice hidden"></div>
+      <section id="view" class="view"></section>
+      <footer>MG MOVILIDAD SEGURA · Datos centralizados en Supabase · Acceso autorizado</footer>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden"><div class="modal-panel"><div class="modal-head"><h3 id="modalTitle"></h3><button id="modalClose" class="icon-btn">×</button></div><div id="modalBody"></div></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
