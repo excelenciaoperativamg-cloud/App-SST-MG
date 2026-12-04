@@ -686,9 +686,16 @@ function doGet(e) {
     const deliveries = readDeliveries_(ss);
     const epps = readEppsCatalog_(ss);
     const labores = readSingleColumnCatalog_(ss, ['Labores', 'Labor']);
-    const areas = readSingleColumnCatalog_(ss, ['Area', 'Areas', 'Área']);
+    let areas = readSingleColumnCatalog_(ss, ['Area', 'Areas', 'Área']);
     const tiposEntrega = readSingleColumnCatalog_(ss, ['Tipo_Entrega', 'Tipo Entrega', 'Tipos']);
     const appSstData = readAppSstMgData_();
+    if (areas.length === 0) {
+      try {
+        areas = readSingleColumnCatalog_(getAppSstSpreadsheet_(), ['Area', 'Areas', 'Área']);
+      } catch (err) {
+        areas = [];
+      }
+    }
     let sstRecords = [];
     try {
       sstRecords = readSSTRecords_(getAppSstSpreadsheet_());
@@ -739,6 +746,64 @@ function doPost(e) {
       const pesvRes = handlePesvPostAction_(action, body);
       return ContentService.createTextOutput(JSON.stringify(pesvRes))
         .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'syncCatalogArea') {
+      const ssCatalog = getTargetSpreadsheet_();
+      const areaSheet = findSheet_(ssCatalog, ['Area', 'Areas', 'Área']);
+      if (!areaSheet) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          message: 'No se encontró la hoja "Area" en Entrega Epp´s MG.',
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      const mode = String(body.mode || 'upsert').trim();
+      const nombreArea = String(body.nombre || '').trim();
+      const oldNombreArea = String(body.oldNombre || '').trim();
+      const normNombre = normalizeSheetName_(nombreArea);
+      const normOld = normalizeSheetName_(oldNombreArea);
+      const lastAreaRow = areaSheet.getLastRow();
+
+      if (lastAreaRow === 0) {
+        areaSheet.getRange(1, 1).setValue('Area');
+      }
+
+      let foundRow = -1;
+      if (areaSheet.getLastRow() >= 2) {
+        const vals = areaSheet.getRange(2, 1, areaSheet.getLastRow() - 1, 1).getValues();
+        for (let i = 0; i < vals.length; i++) {
+          const cellNorm = normalizeSheetName_(vals[i][0]);
+          if ((normOld && cellNorm === normOld) || (normNombre && cellNorm === normNombre)) {
+            foundRow = i + 2;
+            break;
+          }
+        }
+      }
+
+      if (mode === 'delete') {
+        if (foundRow !== -1) {
+          areaSheet.deleteRow(foundRow);
+        }
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          deleted: foundRow !== -1,
+          message: 'Área eliminada de la hoja Area en Entrega Epp´s MG.',
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      if (nombreArea) {
+        if (foundRow !== -1) {
+          areaSheet.getRange(foundRow, 1).setValue(nombreArea);
+        } else {
+          areaSheet.appendRow([nombreArea]);
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        message: 'Área sincronizada en la hoja Area de Entrega Epp´s MG.',
+      })).setMimeType(ContentService.MimeType.JSON);
     }
 
     if (action === 'appendEmergencyRow' || action === 'deleteEmergencyRow') {
@@ -1188,7 +1253,21 @@ function ensurePesvStructure_(ss) {
 
   const areaSh = findSheet_(ss, ['Áreas', 'Areas']);
   if (areaSh && areaSh.getLastRow() < 2) {
-    const areaRows = PESV_DEFAULT_AREAS_LIST.map(function (nombre, idx) {
+    let initialAreaNames = PESV_DEFAULT_AREAS_LIST.slice();
+    try {
+      const catalogAreas = readSingleColumnCatalog_(getTargetSpreadsheet_(), ['Area', 'Areas', 'Área']);
+      catalogAreas.forEach(function (ca) {
+        const cleanCa = String(ca || '').trim();
+        if (!cleanCa) return;
+        const exists = initialAreaNames.some(function (n) {
+          return normalizeSheetName_(n) === normalizeSheetName_(cleanCa);
+        });
+        if (!exists) initialAreaNames.push(cleanCa);
+      });
+    } catch (err) {
+      // Fallback a lista base PESV
+    }
+    const areaRows = initialAreaNames.map(function (nombre, idx) {
       return ['area-pesv-' + (idx + 1), nombre, 'SI'];
     });
     areaSh.getRange(2, 1, areaRows.length, 3).setValues(areaRows);
@@ -1319,18 +1398,38 @@ function readPesvWorkbook_(ss) {
   }
 
   const areas = [];
+  const knownAreaNorms = {};
   if (aSh && aSh.getLastRow() >= 2) {
     const rows = aSh.getRange(2, 1, aSh.getLastRow() - 1, Math.max(aSh.getLastColumn(), 3)).getValues();
     rows.forEach(function (r) {
       const nombre = String(r[1] || '').trim();
       const act = String(r[2] || 'SI').trim().toUpperCase();
-      if (!nombre || act === 'NO' || act === 'FALSE') return;
+      if (!nombre) return;
+      const normName = normalizeSheetName_(nombre);
+      knownAreaNorms[normName] = true;
+      if (act === 'NO' || act === 'FALSE') return;
       areas.push({
         id: String(r[0] || nombre).trim(),
         nombre: nombre,
         activo: true,
       });
     });
+  }
+  try {
+    const eppCatalogAreas = readSingleColumnCatalog_(getTargetSpreadsheet_(), ['Area', 'Areas', 'Área']);
+    eppCatalogAreas.forEach(function (nombre, idx) {
+      const cleanName = String(nombre || '').trim();
+      const normName = normalizeSheetName_(cleanName);
+      if (!cleanName || knownAreaNorms[normName]) return;
+      knownAreaNorms[normName] = true;
+      areas.push({
+        id: 'epp-area-' + (idx + 1) + '-' + normName.replace(/[^a-z0-9]/g, '_'),
+        nombre: cleanName,
+        activo: true,
+      });
+    });
+  } catch (err) {
+    // Continuar solo con áreas de PESV si no es posible leer Entrega Epp´s MG
   }
 
   return {
@@ -1506,22 +1605,57 @@ function handlePesvPostAction_(action, body) {
   if (action === 'savePesvArea') {
     const sh = findSheet_(ss, ['Áreas', 'Areas']);
     const a = body.area || {};
+    const oldNombreNorm = normalizeSheetName_(body.oldNombre || '');
+    const newNombreNorm = normalizeSheetName_(a.nombre || '');
+    const lastRow = sh.getLastRow();
+    let matchedRow = -1;
+    if (lastRow >= 2) {
+      const rows = sh.getRange(2, 1, lastRow - 1, 2).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        const rowId = String(rows[i][0] || '').trim();
+        const rowNameNorm = normalizeSheetName_(rows[i][1]);
+        if (
+          (a.id && rowId === String(a.id).trim()) ||
+          (oldNombreNorm && rowNameNorm === oldNombreNorm) ||
+          (newNombreNorm && rowNameNorm === newNombreNorm)
+        ) {
+          matchedRow = i + 2;
+          break;
+        }
+      }
+    }
     const row = [String(a.id || ''), String(a.nombre || ''), 'SI'];
-    const r = upsertPesvSheetRow_(sh, a.id, row);
-    return { success: true, row: r, message: 'Área guardada en Google Drive.' };
+    if (matchedRow !== -1) {
+      sh.getRange(matchedRow, 1, 1, 3).setValues([row]);
+    } else {
+      sh.appendRow(row);
+      matchedRow = sh.getLastRow();
+    }
+    return { success: true, row: matchedRow, message: 'Área guardada en Google Drive.' };
   }
 
   if (action === 'disablePesvArea') {
     const sh = findSheet_(ss, ['Áreas', 'Areas']);
+    const targetNameNorm = normalizeSheetName_(body.nombre || '');
     const lastRow = sh.getLastRow();
+    let updated = false;
     if (lastRow >= 2) {
-      const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
-      for (let i = 0; i < ids.length; i++) {
-        if (String(ids[i][0] || '').trim() === String(body.areaId || '').trim()) {
+      const rows = sh.getRange(2, 1, lastRow - 1, 2).getValues();
+      for (let i = 0; i < rows.length; i++) {
+        const rowId = String(rows[i][0] || '').trim();
+        const rowNameNorm = normalizeSheetName_(rows[i][1]);
+        if (
+          (body.areaId && rowId === String(body.areaId).trim()) ||
+          (targetNameNorm && rowNameNorm === targetNameNorm)
+        ) {
           sh.getRange(i + 2, 3).setValue('NO');
+          updated = true;
           break;
         }
       }
+    }
+    if (!updated && body.nombre) {
+      sh.appendRow([String(body.areaId || ('area-' + Date.now())), String(body.nombre), 'NO']);
     }
     return { success: true, message: 'Área desactivada en Google Drive.' };
   }

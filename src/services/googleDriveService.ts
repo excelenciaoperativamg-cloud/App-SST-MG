@@ -15,6 +15,7 @@ import { EntregaEPPMGRecord } from '../types/epp';
 import { EmergencySheetData, EmergencySheetRow } from '../types/emergency';
 import { auditService } from './auditService';
 import { storageService } from './storageService';
+import { pesvDriveService } from './pesvDriveService';
 
 const APPS_SCRIPT_STORAGE_KEY = 'mg_sst_apps_script_url';
 const EMERGENCY_APPS_SCRIPT_STORAGE_KEY = 'mg_sst_emergency_apps_script_url';
@@ -1799,7 +1800,8 @@ export const googleDriveService = {
    * Sincronización automática unificada para TODOS los formularios y módulos de Drive
    */
   async syncAllFormsFromDrive(): Promise<{ success: boolean; message: string }> {
-    if (!this.isConnectedAutomatically()) {
+    const canPesvSync = pesvDriveService.canAutoSync();
+    if (!this.isConnectedAutomatically() && !canPesvSync) {
       return {
         success: false,
         message: 'No hay conexión Drive configurada aún.',
@@ -1816,6 +1818,10 @@ export const googleDriveService = {
 
     if (this.isEmergencyDriveConfigured()) {
       tasks.push(this.syncEmergencySheetsFromDrive().catch(() => null));
+    }
+
+    if (canPesvSync) {
+      tasks.push(pesvDriveService.tryAutoSyncFromDrive().catch(() => null));
     }
 
     tasks.push(this.syncSSTRecordsFromDrive().catch(() => null));

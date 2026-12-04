@@ -62,20 +62,29 @@ function MainApp() {
     return null;
   }, []);
 
-  // Automatic background sync with Google Drive across all forms when app is active
+  // Automatic background sync with Google Drive across all forms (including PESV) when app is active
   React.useEffect(() => {
     if (!isAuthenticated) return;
-    const runAutoSync = () => {
-      if (googleDriveService.isConnectedAutomatically()) {
-        googleDriveService.syncAllFormsFromDrive().catch(() => {});
-      }
+    let lastSyncAt = 0;
+    const runAutoSync = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSyncAt < 30000) return;
+      lastSyncAt = now;
+      googleDriveService.syncAllFormsFromDrive().catch(() => {});
     };
-    runAutoSync();
-    window.addEventListener('mg-sst-apps-script-updated', runAutoSync);
-    window.addEventListener('mg-sst-emergency-script-updated', runAutoSync);
+    const onFocus = () => runAutoSync(false);
+    const onForcedSync = () => runAutoSync(true);
+
+    runAutoSync(true);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('mg-sst-apps-script-updated', onForcedSync);
+    window.addEventListener('mg-sst-emergency-script-updated', onForcedSync);
+    window.addEventListener('mg-sst-pesv-drive-updated', onForcedSync);
     return () => {
-      window.removeEventListener('mg-sst-apps-script-updated', runAutoSync);
-      window.removeEventListener('mg-sst-emergency-script-updated', runAutoSync);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('mg-sst-apps-script-updated', onForcedSync);
+      window.removeEventListener('mg-sst-emergency-script-updated', onForcedSync);
+      window.removeEventListener('mg-sst-pesv-drive-updated', onForcedSync);
     };
   }, [isAuthenticated]);
 

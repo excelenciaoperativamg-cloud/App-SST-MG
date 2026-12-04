@@ -108,6 +108,11 @@ export const pesvDriveService = {
     return localStorage.getItem(PESV_LAST_SYNC_KEY);
   },
 
+  canAutoSync(): boolean {
+    const url = this.getEffectiveAppsScriptUrl();
+    return Boolean(url && url.startsWith('https://script.google.com/'));
+  },
+
   isConfigured(): boolean {
     const dedicated = this.getDedicatedAppsScriptUrl();
     if (dedicated && dedicated.startsWith('https://script.google.com/')) return true;
@@ -259,6 +264,53 @@ export const pesvDriveService = {
     }
   },
 
+  /**
+   * Silent automatic sync on app launch / focus / periodic refresh.
+   * Auto-discovers the PESV spreadsheet in Drive folder App_SST MG.V2 via Apps Script.
+   */
+  async tryAutoSyncFromDrive(): Promise<{
+    success: boolean;
+    spreadsheetId?: string;
+    spreadsheetName?: string;
+    data?: PesvDataset;
+    message: string;
+  } | null> {
+    if (!this.canAutoSync()) return null;
+    const prevId = this.getPesvSpreadsheetId();
+    const res = await this.syncFromDrive().catch(() => null);
+    if (res?.success && res.spreadsheetId && res.spreadsheetId !== prevId) {
+      window.dispatchEvent(new CustomEvent('mg-sst-pesv-drive-updated', { detail: res.spreadsheetId }));
+    }
+    return res;
+  },
+
+  async syncCatalogAreaToMainDrive(
+    mode: 'upsert' | 'rename' | 'delete',
+    nombre: string,
+    oldNombre?: string
+  ): Promise<boolean> {
+    const mainUrl = this.getMainAppsScriptUrl();
+    if (!mainUrl || !mainUrl.startsWith('https://script.google.com/')) return false;
+    try {
+      const res = await fetch(mainUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          action: 'syncCatalogArea',
+          mode,
+          nombre,
+          oldNombre: oldNombre || '',
+        }),
+      });
+      if (!res.ok) return false;
+      const json = await res.json().catch(() => ({}));
+      return Boolean(json?.success);
+    } catch {
+      return false;
+    }
+  },
+
   async pushAction(
     action:
       | 'savePesvWorker'
@@ -271,7 +323,7 @@ export const pesvDriveService = {
       | 'disablePesvArea',
     payload: Record<string, any>
   ): Promise<{ success: boolean; fileUrl?: string; message?: string }> {
-    if (!this.isConfigured()) {
+    if (!this.canAutoSync()) {
       return { success: false };
     }
     const targetUrl = this.getEffectiveAppsScriptUrl();

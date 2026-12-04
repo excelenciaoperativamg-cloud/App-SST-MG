@@ -2,6 +2,7 @@ import { createClient, Session, User } from '@supabase/supabase-js';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { pesvDriveService } from './pesvDriveService';
+import { storageService } from './storageService';
 
 export const PESV_SUPABASE_URL = 'https://rtdnsyjnyjamlmuvdmay.supabase.co';
 export const PESV_SUPABASE_KEY = 'sb_publishable_ul9JfRzCrOKgIjB0DdBnlg_aT3xRicg';
@@ -244,6 +245,55 @@ export function buildGeneralTicketQrUrl(): string {
   return url.toString();
 }
 
+interface LocalPesvStore extends PesvDataset {
+  disabledAreaNames?: string[];
+}
+
+function normalizeAreaName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function mergeCatalogAreas(
+  primaryAreas: PesvArea[],
+  sstAreaNames: string[],
+  disabledNames: string[] = []
+): PesvArea[] {
+  const disabledSet = new Set(disabledNames.map(normalizeAreaName).filter(Boolean));
+  const seen = new Set<string>();
+  const merged: PesvArea[] = [];
+
+  primaryAreas.forEach((area) => {
+    const clean = String(area?.nombre || '').trim();
+    const norm = normalizeAreaName(clean);
+    if (!clean || !norm || area.activo === false || disabledSet.has(norm) || seen.has(norm)) {
+      return;
+    }
+    seen.add(norm);
+    merged.push({ id: area.id, nombre: clean, activo: true });
+  });
+
+  sstAreaNames.forEach((rawName, idx) => {
+    const clean = String(rawName || '').trim();
+    const norm = normalizeAreaName(clean);
+    if (!clean || !norm || disabledSet.has(norm) || seen.has(norm)) {
+      return;
+    }
+    seen.add(norm);
+    merged.push({
+      id: `sst-area-${idx + 1}-${norm.replace(/[^a-z0-9]/g, '_')}`,
+      nombre: clean,
+      activo: true,
+    });
+  });
+
+  return merged;
+}
+
 function getDefaultAreasList(): PesvArea[] {
   return PESV_DEFAULT_AREAS.map((nombre, idx) => ({
     id: `local-area-${idx + 1}`,
@@ -252,7 +302,7 @@ function getDefaultAreasList(): PesvArea[] {
   }));
 }
 
-function readLocalPesvStore(): PesvDataset {
+function readLocalPesvStore(): LocalPesvStore {
   try {
     const raw = localStorage.getItem(LOCAL_PESV_KEY);
     if (!raw) {
@@ -262,9 +312,10 @@ function readLocalPesvStore(): PesvDataset {
         tickets: [],
         docs: [],
         areas: getDefaultAreasList(),
+        disabledAreaNames: [],
       };
     }
-    const parsed = JSON.parse(raw) as Partial<PesvDataset>;
+    const parsed = JSON.parse(raw) as Partial<LocalPesvStore>;
     return {
       workers: Array.isArray(parsed.workers) ? parsed.workers : [],
       vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
@@ -274,6 +325,7 @@ function readLocalPesvStore(): PesvDataset {
         Array.isArray(parsed.areas) && parsed.areas.length > 0
           ? parsed.areas
           : getDefaultAreasList(),
+      disabledAreaNames: Array.isArray(parsed.disabledAreaNames) ? parsed.disabledAreaNames : [],
     };
   } catch {
     return {
@@ -282,11 +334,12 @@ function readLocalPesvStore(): PesvDataset {
       tickets: [],
       docs: [],
       areas: getDefaultAreasList(),
+      disabledAreaNames: [],
     };
   }
 }
 
-function writeLocalPesvStore(data: PesvDataset): void {
+function writeLocalPesvStore(data: LocalPesvStore): void {
   try {
     localStorage.setItem(LOCAL_PESV_KEY, JSON.stringify(data));
   } catch (e) {
@@ -448,15 +501,38 @@ export const pesvService = {
 
   async loadAllData(): Promise<PesvDataset & { cloudConnected: boolean; driveConnected: boolean }> {
     const local = readLocalPesvStore();
+    const disabledNames = local.disabledAreaNames || [];
+    const sstAreas = storageService.getAreas();
     let driveConnected = false;
     let driveData: PesvDataset | null = null;
 
-    if (pesvDriveService.isConfigured()) {
-      const driveRes = await pesvDriveService.syncFromDrive().catch(() => null);
+    if (pesvDriveService.canAutoSync()) {
+      const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
       if (driveRes?.success && driveRes.data) {
         driveConnected = true;
         driveData = driveRes.data;
       }
+    }
+
+    const baseWorkers = driveData ? mergeById(driveData.workers, local.workers) : local.workers;
+    const baseVehicles = driveData ? mergeById(driveData.vehicles, local.vehicles) : local.vehicles;
+    const baseTickets = driveData ? mergeById(driveData.tickets, local.tickets) : local.tickets;
+    const baseDocs = driveData ? mergeById(driveData.docs, local.docs) : local.docs;
+    const baseAreas = mergeCatalogAreas(
+      driveData && driveData.areas.length > 0 ? driveData.areas : local.areas,
+      sstAreas,
+      disabledNames
+    );
+
+    if (driveData) {
+      writeLocalPesvStore({
+        workers: baseWorkers,
+        vehicles: baseVehicles,
+        tickets: baseTickets,
+        docs: baseDocs,
+        areas: baseAreas,
+        disabledAreaNames: disabledNames,
+      });
     }
 
     try {
@@ -469,13 +545,6 @@ export const pesvService = {
       ]);
 
       const hasError = [w, v, t, d, a].some((r) => Boolean(r.error));
-      const baseWorkers = driveData ? mergeById(driveData.workers, local.workers) : local.workers;
-      const baseVehicles = driveData ? mergeById(driveData.vehicles, local.vehicles) : local.vehicles;
-      const baseTickets = driveData ? mergeById(driveData.tickets, local.tickets) : local.tickets;
-      const baseDocs = driveData ? mergeById(driveData.docs, local.docs) : local.docs;
-      const baseAreas =
-        driveData && driveData.areas.length > 0 ? driveData.areas : local.areas;
-
       if (hasError) {
         return {
           workers: baseWorkers,
@@ -489,22 +558,28 @@ export const pesvService = {
       }
 
       const remoteAreas = (a.data || []) as PesvArea[];
+      const mergedAreas = mergeCatalogAreas(
+        remoteAreas.length > 0 ? remoteAreas : baseAreas,
+        sstAreas,
+        disabledNames
+      );
+
       return {
         workers: mergeById((w.data || []) as PesvWorker[], baseWorkers),
         vehicles: mergeById((v.data || []) as PesvVehicle[], baseVehicles),
         tickets: mergeById((t.data || []) as PesvTicket[], baseTickets),
         docs: mergeById((d.data || []) as PesvDocument[], baseDocs),
-        areas: remoteAreas.length > 0 ? remoteAreas : baseAreas,
+        areas: mergedAreas,
         cloudConnected: true,
         driveConnected,
       };
     } catch {
       return {
-        workers: driveData ? mergeById(driveData.workers, local.workers) : local.workers,
-        vehicles: driveData ? mergeById(driveData.vehicles, local.vehicles) : local.vehicles,
-        tickets: driveData ? mergeById(driveData.tickets, local.tickets) : local.tickets,
-        docs: driveData ? mergeById(driveData.docs, local.docs) : local.docs,
-        areas: driveData && driveData.areas.length > 0 ? driveData.areas : local.areas,
+        workers: baseWorkers,
+        vehicles: baseVehicles,
+        tickets: baseTickets,
+        docs: baseDocs,
+        areas: baseAreas,
         cloudConnected: false,
         driveConnected,
       };
@@ -542,7 +617,7 @@ export const pesvService = {
     }
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       await pesvDriveService.pushAction('savePesvWorker', { worker: savedWorker });
     }
 
@@ -809,50 +884,117 @@ export const pesvService = {
   },
 
   async saveArea(nombre: string, editingId?: string): Promise<void> {
+    const cleanNombre = nombre.trim().replace(/\s+/g, ' ');
     const store = readLocalPesvStore();
-    const dup = store.areas.find(
-      (a) => a.activo && a.nombre.toLowerCase() === nombre.toLowerCase() && a.id !== editingId
+    const disabledNames = store.disabledAreaNames || [];
+    const currentMerged = mergeCatalogAreas(store.areas, storageService.getAreas(), disabledNames);
+
+    const dup = currentMerged.find(
+      (a) =>
+        a.activo &&
+        normalizeAreaName(a.nombre) === normalizeAreaName(cleanNombre) &&
+        a.id !== editingId
     );
     if (dup) throw new Error('Ya existe un área con ese nombre.');
 
+    let oldNombre: string | undefined;
     let savedArea: PesvArea;
     if (editingId) {
       const idx = store.areas.findIndex((a) => a.id === editingId);
+      const mergedExisting = currentMerged.find((a) => a.id === editingId);
+      oldNombre = idx >= 0 ? store.areas[idx].nombre : mergedExisting?.nombre;
       if (idx >= 0) {
-        savedArea = { ...store.areas[idx], nombre };
+        savedArea = { ...store.areas[idx], nombre: cleanNombre, activo: true };
         store.areas[idx] = savedArea;
       } else {
-        savedArea = { id: editingId, nombre, activo: true };
+        savedArea = { id: editingId, nombre: cleanNombre, activo: true };
         store.areas.push(savedArea);
       }
     } else {
-      savedArea = { id: crypto.randomUUID(), nombre, activo: true };
+      savedArea = { id: crypto.randomUUID(), nombre: cleanNombre, activo: true };
       store.areas.push(savedArea);
     }
+
+    const normNew = normalizeAreaName(cleanNombre);
+    const normOld = oldNombre ? normalizeAreaName(oldNombre) : '';
+    store.disabledAreaNames = disabledNames.filter(
+      (d) => normalizeAreaName(d) !== normNew && (!normOld || normalizeAreaName(d) !== normOld)
+    );
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
-      await pesvDriveService.pushAction('savePesvArea', { area: savedArea });
+    // Sincronizar catálogo global de Áreas en SG-SST (storageService)
+    const currentSstAreas = storageService.getAreas().slice();
+    const nextSstAreas: string[] = [];
+    let replaced = false;
+    currentSstAreas.forEach((item) => {
+      const normItem = normalizeAreaName(item);
+      if (normOld && normItem === normOld) {
+        if (!nextSstAreas.some((x) => normalizeAreaName(x) === normNew)) {
+          nextSstAreas.push(cleanNombre);
+        }
+        replaced = true;
+      } else if (!nextSstAreas.some((x) => normalizeAreaName(x) === normItem)) {
+        nextSstAreas.push(item);
+      }
+    });
+    if (!replaced && !nextSstAreas.some((x) => normalizeAreaName(x) === normNew)) {
+      nextSstAreas.push(cleanNombre);
+    }
+    storageService.setAreas(nextSstAreas);
+
+    if (pesvDriveService.canAutoSync()) {
+      await Promise.allSettled([
+        pesvDriveService.pushAction('savePesvArea', { area: savedArea, oldNombre }),
+        pesvDriveService.syncCatalogAreaToMainDrive(
+          oldNombre ? 'rename' : 'upsert',
+          cleanNombre,
+          oldNombre
+        ),
+      ]);
     }
 
     try {
       if (editingId) {
-        await pesvSupabase.from('mg_areas').update({ nombre }).eq('id', editingId);
+        await pesvSupabase.from('mg_areas').update({ nombre: cleanNombre }).eq('id', editingId);
       } else {
-        await pesvSupabase.from('mg_areas').insert({ id: savedArea.id, nombre, activo: true });
+        await pesvSupabase.from('mg_areas').insert({ id: savedArea.id, nombre: cleanNombre, activo: true });
       }
     } catch {
       // Optional Supabase sync
     }
   },
 
-  async disableArea(areaId: string): Promise<void> {
+  async disableArea(areaId: string, areaName?: string): Promise<void> {
     const store = readLocalPesvStore();
-    store.areas = store.areas.filter((a) => a.id !== areaId);
+    const targetArea = store.areas.find((a) => a.id === areaId);
+    const targetName = (areaName || targetArea?.nombre || '').trim();
+    const normTarget = normalizeAreaName(targetName);
+
+    store.areas = store.areas.filter(
+      (a) => a.id !== areaId && (!normTarget || normalizeAreaName(a.nombre) !== normTarget)
+    );
+    const prevDisabled = store.disabledAreaNames || [];
+    if (targetName && !prevDisabled.some((d) => normalizeAreaName(d) === normTarget)) {
+      store.disabledAreaNames = [...prevDisabled, targetName];
+    }
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
-      await pesvDriveService.pushAction('disablePesvArea', { areaId });
+    if (targetName) {
+      const remainingSst = storageService
+        .getAreas()
+        .filter((item) => normalizeAreaName(item) !== normTarget);
+      if (remainingSst.length > 0) {
+        storageService.setAreas(remainingSst);
+      }
+    }
+
+    if (pesvDriveService.canAutoSync()) {
+      await Promise.allSettled([
+        pesvDriveService.pushAction('disablePesvArea', { areaId, nombre: targetName }),
+        targetName
+          ? pesvDriveService.syncCatalogAreaToMainDrive('delete', targetName)
+          : Promise.resolve(false),
+      ]);
     }
 
     try {

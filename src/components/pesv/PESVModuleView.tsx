@@ -25,7 +25,9 @@ import {
   Link2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { googleDriveService } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
+import { storageService } from '../../services/storageService';
 import { PesvDriveConnectionModal } from './PesvDriveConnectionModal';
 import {
   PESV_CHECKS,
@@ -109,10 +111,10 @@ export const PESVModuleView: React.FC = () => {
     }
   };
 
-  // Active sub-view — defaults directly to Panel principal (Resumen de gestión vial)
+  // Active sub-view — defaults directly to Resumen de Gestión Vial
   const [activeTab, setActiveTab] = useState<PesvTab>('dashboard');
   const [realtimeSynced, setRealtimeSynced] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(() => pesvDriveService.isConfigured());
+  const [driveConnected, setDriveConnected] = useState(() => pesvDriveService.canAutoSync());
   const [loadingData, setLoadingData] = useState(false);
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
@@ -139,64 +141,99 @@ export const PESVModuleView: React.FC = () => {
     return names.length > 0 ? names : PESV_DEFAULT_AREAS;
   }, [areasList]);
 
-  const loadAll = useCallback(async () => {
-    setLoadingData(true);
-    try {
-      const data = await pesvService.loadAllData();
-      setWorkers(data.workers);
-      setVehicles(data.vehicles);
-      setTickets(data.tickets);
-      setDocs(data.docs);
-      setAreasList(data.areas);
-      setDriveConnected(Boolean(data.driveConnected || pesvDriveService.isConfigured()));
-    } catch (err: any) {
-      showNotice('error', err?.message || 'Error al cargar datos de PESV.');
-    } finally {
-      setLoadingData(false);
-    }
-  }, [showNotice]);
+  const loadAll = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingData(true);
+      try {
+        const data = await pesvService.loadAllData();
+        setWorkers(data.workers);
+        setVehicles(data.vehicles);
+        setTickets(data.tickets);
+        setDocs(data.docs);
+        setAreasList(data.areas);
+        setDriveConnected(
+          Boolean(data.driveConnected || pesvDriveService.isConfigured() || pesvDriveService.canAutoSync())
+        );
+      } catch (err: any) {
+        if (!silent) {
+          showNotice('error', err?.message || 'Error al cargar datos de PESV.');
+        }
+      } finally {
+        if (!silent) setLoadingData(false);
+      }
+    },
+    [showNotice]
+  );
 
   const handleSyncDriveClick = async () => {
-    if (!pesvDriveService.isConfigured()) {
+    if (!pesvDriveService.canAutoSync()) {
       setDriveModalOpen(true);
       return;
     }
     setSyncingDrive(true);
     try {
-      const res = await pesvDriveService.syncFromDrive();
-      if (res.success) {
-        await loadAll();
-        showNotice('success', res.message);
+      const [pesvRes] = await Promise.all([
+        pesvDriveService.syncFromDrive(),
+        googleDriveService.isConnectedAutomatically()
+          ? googleDriveService.syncFromAppsScript().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (pesvRes.success) {
+        await loadAll(true);
+        showNotice('success', pesvRes.message);
       } else {
-        showNotice('error', res.message);
+        showNotice('error', pesvRes.message);
       }
     } finally {
       setSyncingDrive(false);
     }
   };
 
-  // Load immediately & subscribe to Realtime updates
+  // Load immediately & subscribe to automatic Drive, SG-SST catalog & Realtime updates
   useEffect(() => {
     loadAll();
-    const onDriveCfg = () => setDriveConnected(pesvDriveService.isConfigured());
+    const onDriveCfg = () => {
+      setDriveConnected(pesvDriveService.canAutoSync() || pesvDriveService.isConfigured());
+      loadAll(true);
+    };
     window.addEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
+    window.addEventListener('mg-sst-apps-script-updated', onDriveCfg);
+
+    const unsubscribeStorage = storageService.subscribe(() => {
+      loadAll(true);
+    });
+
+    let lastFocusSync = 0;
+    const onFocusSync = () => {
+      const now = Date.now();
+      if (now - lastFocusSync < 15000) return;
+      lastFocusSync = now;
+      loadAll(true);
+    };
+    window.addEventListener('focus', onFocusSync);
+
+    const intervalId = window.setInterval(() => {
+      if (pesvDriveService.canAutoSync()) {
+        loadAll(true);
+      }
+    }, 45000);
 
     const channel = pesvSupabase
       .channel('mg-live-updates')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_trabajadores' }, () => {
-        loadAll();
+        loadAll(true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_vehiculos' }, () => {
-        loadAll();
+        loadAll(true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_comparendos' }, () => {
-        loadAll();
+        loadAll(true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_documentos' }, () => {
-        loadAll();
+        loadAll(true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_areas' }, () => {
-        loadAll();
+        loadAll(true);
       })
       .subscribe((status) => {
         setRealtimeSynced(status === 'SUBSCRIBED');
@@ -204,6 +241,10 @@ export const PESVModuleView: React.FC = () => {
 
     return () => {
       window.removeEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
+      window.removeEventListener('mg-sst-apps-script-updated', onDriveCfg);
+      window.removeEventListener('focus', onFocusSync);
+      window.clearInterval(intervalId);
+      unsubscribeStorage();
       pesvSupabase.removeChannel(channel);
     };
   }, [loadAll]);
@@ -388,7 +429,7 @@ export const PESVModuleView: React.FC = () => {
     icon: React.ReactNode;
     adminOnly?: boolean;
   }> = [
-    { id: 'dashboard', label: 'Panel principal', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+    { id: 'dashboard', label: 'Resumen de Gestión Vial', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
     { id: 'workers', label: 'Trabajadores', icon: <Users className="w-3.5 h-3.5" /> },
     { id: 'vehicles', label: 'Vehículos', icon: <Car className="w-3.5 h-3.5" /> },
     { id: 'tickets', label: 'Comparendos educativos', icon: <FileWarning className="w-3.5 h-3.5" /> },
@@ -396,16 +437,6 @@ export const PESVModuleView: React.FC = () => {
     { id: 'lookup', label: 'Consulta de vehículos', icon: <Search className="w-3.5 h-3.5" /> },
     { id: 'areas', label: 'Administrar áreas', icon: <MapPin className="w-3.5 h-3.5" />, adminOnly: true },
   ];
-
-  const tabTitles: Record<PesvTab, string> = {
-    dashboard: 'Panel principal',
-    workers: 'Trabajadores',
-    vehicles: 'Vehículos',
-    tickets: 'Comparendos educativos',
-    documents: 'Documentos y alertas',
-    lookup: 'Consulta de vehículos',
-    areas: 'Administrar áreas',
-  };
 
   return (
     <div className="space-y-5">
@@ -419,21 +450,15 @@ export const PESVModuleView: React.FC = () => {
               <span className="inline-flex items-center gap-1.5 text-slate-200 font-semibold normal-case">
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    realtimeSynced ? 'bg-emerald-400' : 'bg-sky-400'
+                    driveConnected || realtimeSynced ? 'bg-emerald-400' : 'bg-sky-400'
                   }`}
                 />
-                {realtimeSynced ? 'Sincronización activa' : 'Integrado con SG-SST'}
+                {driveConnected || realtimeSynced ? 'Sincronización automática activa' : 'Integrado con SG-SST'}
               </span>
             </div>
-            <h1 className="text-2xl font-black text-white mt-0.5">
-              {tabTitles[activeTab]}
+            <h1 className="text-xl font-black text-white mt-1">
+              Resumen de Gestión Vial
             </h1>
-            <p className="text-xs text-slate-200 mt-0.5">
-              {sgsstUser?.displayName} ·{' '}
-              {isAdmin
-                ? 'Acceso Administrador General (Todas las Sedes)'
-                : `Sede Asignada: ${sgsstUser?.siteId} (Solo lectura/registro de su sede)`}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -564,13 +589,13 @@ export const PESVModuleView: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== 1. PANEL PRINCIPAL: RESUMEN DE GESTIÓN VIAL ==================== */}
+      {/* ==================== 1. RESUMEN DE GESTIÓN VIAL ==================== */}
       {activeTab === 'dashboard' && (
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
             <div>
               <h2 className="text-base font-black text-[#0A2958]">
-                Resumen de gestión vial
+                Resumen de Gestión Vial
               </h2>
               <p className="text-xs text-slate-500">
                 Alertas e indicadores de movilidad segura de{' '}
@@ -1480,17 +1505,39 @@ export const PESVModuleView: React.FC = () => {
             <div>
               <h2 className="text-base font-black text-[#0A2958]">Administración de áreas</h2>
               <p className="text-xs text-slate-500">
-                Agrega, cambia el nombre o desactiva áreas para el módulo PESV.
+                Sincronizado automáticamente con la hoja <strong>Area</strong> de{' '}
+                <strong>Entrega Epp´s MG</strong> y la hoja <strong>Áreas</strong> del archivo{' '}
+                <strong>PESV</strong> en Drive.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setAreaModal({ open: true, editing: null })}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white text-xs font-bold shadow-sm cursor-pointer self-start sm:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nueva área</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={async () => {
+                  setSyncingDrive(true);
+                  try {
+                    await googleDriveService.syncAllFormsFromDrive();
+                    await loadAll(true);
+                    showNotice('success', 'Catálogo de áreas sincronizado automáticamente desde Drive.');
+                  } finally {
+                    setSyncingDrive(false);
+                  }
+                }}
+                disabled={syncingDrive}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingDrive ? 'animate-spin' : ''}`} />
+                <span>Sincronizar áreas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAreaModal({ open: true, editing: null })}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nueva área</span>
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -1537,9 +1584,9 @@ export const PESVModuleView: React.FC = () => {
                                 message: `¿Desactivar el área "${area.nombre}"? Las áreas asociadas a trabajadores o vehículos se conservan en sus registros históricos.`,
                                 confirmLabel: 'Desactivar',
                                 onConfirm: async () => {
-                                  await pesvService.disableArea(area.id);
-                                  showNotice('success', 'Área desactivada.');
-                                  await loadAll();
+                                  await pesvService.disableArea(area.id, area.nombre);
+                                  showNotice('success', 'Área desactivada y sincronizada.');
+                                  await loadAll(true);
                                 },
                               })
                             }
