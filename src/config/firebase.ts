@@ -27,24 +27,52 @@ function cleanEnv(val: unknown): string {
   return s;
 }
 
-const resolvedDatabaseId =
-  cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID) ||
-  (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  '';
+const envApiKey = cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY);
+const envAuthDomain = cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+const envProjectId = cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+const envStorageBucket = cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
+const envMessagingSenderId = cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
+const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
 
-export const firebaseConfig = {
-  apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY) || defaultFirebaseConfig.apiKey || '',
-  authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || defaultFirebaseConfig.authDomain || '',
-  projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID) || defaultFirebaseConfig.projectId || '',
-  storageBucket:
-    cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) || defaultFirebaseConfig.storageBucket || '',
-  messagingSenderId:
-    cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
-    defaultFirebaseConfig.messagingSenderId ||
-    '',
-  appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID) || defaultFirebaseConfig.appId || '',
-  firestoreDatabaseId: resolvedDatabaseId,
-};
+const hasProvisionedAppletConfig = Boolean(
+  defaultFirebaseConfig.apiKey &&
+    defaultFirebaseConfig.projectId &&
+    (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId
+);
+
+// Only override the provisioned firebase-applet-config.json when an explicit
+// external Firestore database override (VITE_FIREBASE_DATABASE_ID) is provided
+// or when no applet config is present. Never mix projectId/apiKey from one
+// project with firestoreDatabaseId from another.
+const useEnvOverride = Boolean(
+  !hasProvisionedAppletConfig || (envDatabaseId && envApiKey && envProjectId)
+);
+
+export const firebaseConfig = useEnvOverride
+  ? {
+      apiKey: envApiKey || defaultFirebaseConfig.apiKey || '',
+      authDomain: envAuthDomain || defaultFirebaseConfig.authDomain || '',
+      projectId: envProjectId || defaultFirebaseConfig.projectId || '',
+      storageBucket: envStorageBucket || defaultFirebaseConfig.storageBucket || '',
+      messagingSenderId:
+        envMessagingSenderId || defaultFirebaseConfig.messagingSenderId || '',
+      appId: envAppId || defaultFirebaseConfig.appId || '',
+      firestoreDatabaseId:
+        envDatabaseId ||
+        (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+        '',
+    }
+  : {
+      apiKey: defaultFirebaseConfig.apiKey || '',
+      authDomain: defaultFirebaseConfig.authDomain || '',
+      projectId: defaultFirebaseConfig.projectId || '',
+      storageBucket: defaultFirebaseConfig.storageBucket || '',
+      messagingSenderId: defaultFirebaseConfig.messagingSenderId || '',
+      appId: defaultFirebaseConfig.appId || '',
+      firestoreDatabaseId:
+        (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || '',
+    };
 
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey &&
