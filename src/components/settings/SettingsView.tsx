@@ -287,6 +287,7 @@ export const SettingsView: React.FC = () => {
               <p>VITE_FIREBASE_STORAGE_BUCKET="mg-consultores-sst.appspot.com"</p>
               <p>VITE_FIREBASE_MESSAGING_SENDER_ID="1234567890"</p>
               <p>VITE_FIREBASE_APP_ID="1:1234567890:web:abcdef..."</p>
+              <p>VITE_FIREBASE_DATABASE_ID="ai-studio-..."</p>
             </div>
             <p className="text-[11px] text-slate-500">
               Las reglas de seguridad optimizadas y probadas se encuentran en el archivo <code>firestore.rules</code> y la arquitectura intermedia en <code>firebase-blueprint.json</code>.

@@ -1,38 +1,39 @@
-import { createClient, Session, User } from '@supabase/supabase-js';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  setDoc,
+  Unsubscribe,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  OperationType,
+  auth,
+  db,
+  ensureFirebaseUserDoc,
+  handleFirestoreError,
+  storage,
+} from '../config/firebase';
 import { pesvDriveService } from './pesvDriveService';
 import { storageService } from './storageService';
-
-export const PESV_SUPABASE_URL = 'https://rtdnsyjnyjamlmuvdmay.supabase.co';
-export const PESV_SUPABASE_KEY = 'sb_publishable_ul9JfRzCrOKgIjB0DdBnlg_aT3xRicg';
-
-// Isolated Supabase client so PESV auth never collides with SG-SST local storage
-export const pesvSupabase = createClient(PESV_SUPABASE_URL, PESV_SUPABASE_KEY, {
-  auth: {
-    storageKey: 'mg_sst_pesv_supabase_auth',
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: false,
-  },
-});
 
 const LOCAL_PESV_KEY = 'mg_sst_pesv_local_store_v1';
 
 export type PesvSede = 'HA' | 'SC' | 'MG' | string;
 export type PesvRole = 'admin' | 'pesv' | 'consulta';
 
-export interface PesvProfile {
-  id: string;
-  nombre: string | null;
-  rol: PesvRole;
-  sedes_permitidas: string[];
-  activo: boolean;
-  created_at?: string;
-}
-
 export interface PesvWorker {
   id: string;
+  ownerUid?: string;
   nombre: string;
   cedula: string;
   area: string;
@@ -45,6 +46,7 @@ export interface PesvWorker {
 
 export interface PesvVehicle {
   id: string;
+  ownerUid?: string;
   tipo: string;
   placa: string | null;
   tarjeta_propiedad: string | null;
@@ -58,10 +60,12 @@ export interface PesvVehicle {
   tecnomecanica_vencimiento?: string | null;
   licencia_vencimiento?: string | null;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface PesvTicket {
   id: string;
+  ownerUid?: string;
   consecutivo: string;
   trabajador_id: string;
   vehiculo_id: string;
@@ -74,10 +78,12 @@ export interface PesvTicket {
   hallazgos: string[];
   estado_seguimiento: string;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface PesvDocument {
   id: string;
+  ownerUid?: string;
   vehiculo_id: string;
   sede: PesvSede;
   nombre_documento: string;
@@ -91,8 +97,11 @@ export interface PesvDocument {
 
 export interface PesvArea {
   id: string;
+  ownerUid?: string;
   nombre: string;
   activo: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface PesvPublicVehicleData {
@@ -423,7 +432,7 @@ function mergeCatalogAreas(
       return;
     }
     seen.add(norm);
-    merged.push({ id: area.id, nombre: clean, activo: true });
+    merged.push({ id: area.id, ownerUid: area.ownerUid, nombre: clean, activo: true });
   });
 
   sstAreaNames.forEach((rawName, idx) => {
@@ -512,33 +521,169 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+function sanitizeDocId(raw: string): string {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return clean.slice(0, 128) || crypto.randomUUID();
+}
+
+function clampStr(val: unknown, maxLen: number): string {
+  return String(val ?? '').trim().slice(0, maxLen);
+}
+
+function clampOptStr(val: unknown, maxLen: number): string | null {
+  if (val === undefined || val === null) return null;
+  const s = String(val).trim();
+  return s ? s.slice(0, maxLen) : null;
+}
+
+function getAuthenticatedUid(): string | null {
+  const u = auth?.currentUser;
+  if (!u || !u.emailVerified) return null;
+  return u.uid;
+}
+
+function toFirestoreWorkerDoc(w: PesvWorker, uid: string) {
+  const now = new Date().toISOString();
+  return {
+    id: sanitizeDocId(w.id),
+    ownerUid: w.ownerUid || uid,
+    nombre: clampStr(w.nombre, 160) || 'Sin nombre',
+    cedula: clampStr(w.cedula, 32) || '0',
+    area: clampStr(w.area, 120) || 'General',
+    sede: clampStr(w.sede, 16) || 'MG',
+    tipo_usuario: clampStr(w.tipo_usuario, 40) || 'Trabajador',
+    estado: w.estado === 'Inactivo' ? 'Inactivo' : 'Activo',
+    created_at: clampStr(w.created_at || now, 64),
+    updated_at: clampStr(w.updated_at || now, 64),
+  };
+}
+
+function toFirestoreVehicleDoc(v: PesvVehicle, uid: string) {
+  const now = new Date().toISOString();
+  return {
+    id: sanitizeDocId(v.id),
+    ownerUid: v.ownerUid || uid,
+    tipo: clampStr(v.tipo, 64) || 'Vehículo',
+    placa: clampOptStr(v.placa, 24),
+    tarjeta_propiedad: clampOptStr(v.tarjeta_propiedad, 64),
+    codigo_interno: clampOptStr(v.codigo_interno, 32),
+    trabajador_id: clampStr(v.trabajador_id, 128) || 'sin-asignar',
+    cedula_responsable: clampStr(v.cedula_responsable, 32) || '0',
+    area: clampStr(v.area, 120) || 'General',
+    sede: clampStr(v.sede, 16) || 'MG',
+    foto_path: clampOptStr(v.foto_path, 500),
+    soat_vencimiento: clampOptStr(v.soat_vencimiento, 32),
+    tecnomecanica_vencimiento: clampOptStr(v.tecnomecanica_vencimiento, 32),
+    licencia_vencimiento: clampOptStr(v.licencia_vencimiento, 32),
+    created_at: clampStr(v.created_at || now, 64),
+    updated_at: clampStr(v.updated_at || now, 64),
+  };
+}
+
+function toFirestorePublicVehicleDoc(v: PesvVehicle, workerName: string | undefined, uid: string) {
+  return {
+    id: sanitizeDocId(v.id),
+    ownerUid: v.ownerUid || uid,
+    tipo: clampStr(v.tipo, 64) || 'Vehículo',
+    identificacion: clampStr(getPesvVehicleLabel(v), 64) || 'Sin identificación',
+    responsable: clampOptStr(workerName, 160),
+    area: clampStr(v.area, 120) || 'General',
+    sede: clampStr(v.sede, 16) || 'MG',
+    soat_vencimiento: clampOptStr(v.soat_vencimiento, 32),
+    tecnomecanica_vencimiento: clampOptStr(v.tecnomecanica_vencimiento, 32),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function toFirestoreTicketDoc(t: PesvTicket, uid: string) {
+  const now = new Date().toISOString();
+  const safeStatus =
+    t.estado_seguimiento === 'En seguimiento' || t.estado_seguimiento === 'Cerrado'
+      ? t.estado_seguimiento
+      : 'Pendiente';
+  const safeResponses: Record<string, string> = {};
+  Object.entries(t.respuestas || {})
+    .slice(0, 30)
+    .forEach(([k, val]) => {
+      safeResponses[clampStr(k, 160)] = clampStr(val, 40);
+    });
+  return {
+    id: sanitizeDocId(t.id),
+    ownerUid: t.ownerUid || uid,
+    consecutivo: clampStr(t.consecutivo, 64) || `MG-${Date.now()}`,
+    trabajador_id: clampStr(t.trabajador_id, 128),
+    vehiculo_id: clampStr(t.vehiculo_id, 128) || 'sin-vehiculo',
+    sede: clampStr(t.sede, 16) || 'MG',
+    fecha: clampStr(t.fecha, 32) || now.slice(0, 10),
+    hora: clampOptStr(t.hora, 16),
+    lugar: clampOptStr(t.lugar, 250),
+    observaciones: clampOptStr(t.observaciones, 3000),
+    respuestas: safeResponses,
+    hallazgos: (Array.isArray(t.hallazgos) ? t.hallazgos : [])
+      .slice(0, 20)
+      .map((h) => clampStr(h, 250)),
+    estado_seguimiento: safeStatus,
+    created_at: clampStr(t.created_at || now, 64),
+    updated_at: clampStr(t.updated_at || now, 64),
+  };
+}
+
+function toFirestoreDocumentDoc(d: PesvDocument, uid: string) {
+  return {
+    id: sanitizeDocId(d.id),
+    ownerUid: d.ownerUid || uid,
+    vehiculo_id: clampStr(d.vehiculo_id, 128) || 'sin-vehiculo',
+    sede: clampStr(d.sede, 16) || 'MG',
+    nombre_documento: clampStr(d.nombre_documento, 120) || 'Documento',
+    numero_documento: clampOptStr(d.numero_documento, 80),
+    fecha_expedicion: clampOptStr(d.fecha_expedicion, 32),
+    fecha_vencimiento: clampOptStr(d.fecha_vencimiento, 32),
+    archivo_path: clampStr(d.archivo_path, 500) || 'local',
+    created_at: clampStr(d.created_at || new Date().toISOString(), 64),
+  };
+}
+
+function toFirestoreAreaDoc(a: PesvArea, uid: string) {
+  const now = new Date().toISOString();
+  return {
+    id: sanitizeDocId(a.id),
+    ownerUid: a.ownerUid || uid,
+    nombre: clampStr(a.nombre, 120) || 'Área',
+    activo: a.activo !== false,
+    created_at: clampStr(a.created_at || now, 64),
+    updated_at: clampStr(a.updated_at || now, 64),
+  };
+}
+
 export function downloadPesvTicketPDF(
   ticket: Partial<PesvTicket> & { consecutivo: string; fecha: string; sede: string; hallazgos: string[] },
   worker?: PesvWorker | null,
   vehicle?: PesvVehicle | null,
   totalTicketsForWorker = 1
 ): void {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+  const docPdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
 
-  doc.setFillColor(10, 41, 88);
-  doc.rect(0, 0, 216, 28, 'F');
-  doc.setFillColor(230, 0, 0);
-  doc.rect(0, 28, 216, 2, 'F');
+  docPdf.setFillColor(10, 41, 88);
+  docPdf.rect(0, 0, 216, 28, 'F');
+  docPdf.setFillColor(230, 0, 0);
+  docPdf.rect(0, 28, 216, 2, 'F');
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.text('MG CONSULTORES S.A.S.', 14, 12);
-  doc.setFontSize(11);
-  doc.text('COMPARENDO EDUCATIVO DE SEGURIDAD VIAL · PESV', 14, 19);
-  doc.setFontSize(9);
-  doc.text(`Consecutivo: ${ticket.consecutivo}`, 14, 24.5);
+  docPdf.setTextColor(255, 255, 255);
+  docPdf.setFont('helvetica', 'bold');
+  docPdf.setFontSize(15);
+  docPdf.text('MG CONSULTORES S.A.S.', 14, 12);
+  docPdf.setFontSize(11);
+  docPdf.text('COMPARENDO EDUCATIVO DE SEGURIDAD VIAL · PESV', 14, 19);
+  docPdf.setFontSize(9);
+  docPdf.text(`Consecutivo: ${ticket.consecutivo}`, 14, 24.5);
 
-  doc.setTextColor(30, 41, 59);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  docPdf.setTextColor(30, 41, 59);
+  docPdf.setFont('helvetica', 'normal');
+  docPdf.setFontSize(10);
 
-  autoTable(doc, {
+  autoTable(docPdf, {
     startY: 36,
     head: [['Campo', 'Detalle', 'Campo', 'Detalle']],
     body: [
@@ -553,106 +698,215 @@ export function downloadPesvTicketPDF(
     styles: { fontSize: 9, cellPadding: 3 },
   });
 
-  const afterTableY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 95;
+  const afterTableY = (docPdf as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 95;
   let y = afterTableY + 10;
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(10, 41, 88);
-  doc.text('Comportamientos identificados (No cumple)', 14, y);
+  docPdf.setFont('helvetica', 'bold');
+  docPdf.setFontSize(11);
+  docPdf.setTextColor(10, 41, 88);
+  docPdf.text('Comportamientos identificados (No cumple)', 14, y);
   y += 6;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(30, 41, 59);
+  docPdf.setFont('helvetica', 'normal');
+  docPdf.setFontSize(9.5);
+  docPdf.setTextColor(30, 41, 59);
   (ticket.hallazgos || []).forEach((h, i) => {
-    const lines = doc.splitTextToSize(`${i + 1}. ${h}`, 185);
-    doc.text(lines, 14, y);
+    const lines = docPdf.splitTextToSize(`${i + 1}. ${h}`, 185);
+    docPdf.text(lines, 14, y);
     y += lines.length * 5;
   });
 
   y += 4;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(10, 41, 88);
-  doc.text('Observaciones', 14, y);
+  docPdf.setFont('helvetica', 'bold');
+  docPdf.setFontSize(11);
+  docPdf.setTextColor(10, 41, 88);
+  docPdf.text('Observaciones', 14, y);
   y += 6;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(51, 65, 85);
-  const obsLines = doc.splitTextToSize(ticket.observaciones || 'Sin observaciones adicionales.', 185);
-  doc.text(obsLines, 14, y);
+  docPdf.setFont('helvetica', 'normal');
+  docPdf.setFontSize(9.5);
+  docPdf.setTextColor(51, 65, 85);
+  const obsLines = docPdf.splitTextToSize(ticket.observaciones || 'Sin observaciones adicionales.', 185);
+  docPdf.text(obsLines, 14, y);
   y += obsLines.length * 5 + 6;
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(totalTicketsForWorker > 3 ? 185 : 10, totalTicketsForWorker > 3 ? 28 : 41, totalTicketsForWorker > 3 ? 28 : 88);
-  doc.text('Seguimiento educativo', 14, y);
+  docPdf.setFont('helvetica', 'bold');
+  docPdf.setFontSize(11);
+  docPdf.setTextColor(totalTicketsForWorker > 3 ? 185 : 10, totalTicketsForWorker > 3 ? 28 : 41, totalTicketsForWorker > 3 ? 28 : 88);
+  docPdf.text('Seguimiento educativo', 14, y);
   y += 6;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  docPdf.setFont('helvetica', 'normal');
+  docPdf.setFontSize(9.5);
   const followText =
     totalTicketsForWorker > 3
       ? `El trabajador registra ${totalTicketsForWorker} comparendo(s) educativo(s). ALERTA DE REINCIDENCIA: requiere intervención y seguimiento por PESV y SST.`
       : `El trabajador registra ${totalTicketsForWorker} comparendo(s) educativo(s). Se recomienda reforzar el comportamiento seguro.`;
-  const followLines = doc.splitTextToSize(followText, 185);
-  doc.text(followLines, 14, y);
+  const followLines = docPdf.splitTextToSize(followText, 185);
+  docPdf.text(followLines, 14, y);
   y += followLines.length * 5 + 14;
 
-  doc.setDrawColor(100, 116, 139);
-  doc.line(14, y, 92, y);
-  doc.line(118, y, 196, y);
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Firma del trabajador', 14, y + 5);
-  doc.text('Responsable PESV / SST', 118, y + 5);
+  docPdf.setDrawColor(100, 116, 139);
+  docPdf.line(14, y, 92, y);
+  docPdf.line(118, y, 196, y);
+  docPdf.setFontSize(9);
+  docPdf.setTextColor(71, 85, 105);
+  docPdf.text('Firma del trabajador', 14, y + 5);
+  docPdf.text('Responsable PESV / SST', 118, y + 5);
 
-  doc.save(`Comparendo_${ticket.consecutivo}.pdf`);
+  docPdf.save(`Comparendo_${ticket.consecutivo}.pdf`);
 }
 
 export const pesvService = {
-  async getSession(): Promise<{ session: Session | null; user: User | null }> {
-    const { data, error } = await pesvSupabase.auth.getSession();
-    if (error) return { session: null, user: null };
-    return { session: data.session, user: data.session?.user || null };
+  isFirebaseAuthenticated(): boolean {
+    return Boolean(db && getAuthenticatedUid());
   },
 
-  async signIn(email: string, password: string): Promise<{ session: Session; profile: PesvProfile }> {
-    const { data, error } = await pesvSupabase.auth.signInWithPassword({ email, password });
-    if (error || !data.session) {
-      throw new Error(error?.message || 'Credenciales inválidas en Supabase PESV.');
+  async syncPendingDriveOrLocalToFirestore(
+    dataset: PesvDataset,
+    existingIds: {
+      workers: Set<string>;
+      vehicles: Set<string>;
+      tickets: Set<string>;
+      docs: Set<string>;
     }
-    const profile = await this.getActiveProfile(data.session.user.id);
-    return { session: data.session, profile };
-  },
+  ): Promise<void> {
+    const uid = getAuthenticatedUid();
+    if (!db || !uid) return;
 
-  async signOut(): Promise<void> {
-    await pesvSupabase.auth.signOut();
-  },
+    const batch = writeBatch(db);
+    let ops = 0;
+    const workersById = new Map(dataset.workers.map((w) => [w.id, w]));
 
-  async getActiveProfile(userId: string): Promise<PesvProfile> {
-    const { data, error } = await pesvSupabase
-      .from('mg_perfiles')
-      .select('*')
-      .eq('id', userId)
-      .single();
+    dataset.workers.forEach((w) => {
+      if (ops >= 400) return;
+      const docId = sanitizeDocId(w.id);
+      if (!existingIds.workers.has(docId)) {
+        batch.set(doc(db!, 'pesv_trabajadores', docId), toFirestoreWorkerDoc(w, uid));
+        ops++;
+      }
+    });
 
-    if (error || !data || !data.activo) {
-      await pesvSupabase.auth.signOut();
-      throw new Error(
-        'Tu usuario no tiene un perfil activo en MG MOVILIDAD SEGURA. Solicita al administrador que lo habilite.'
-      );
+    dataset.vehicles.forEach((v) => {
+      if (ops >= 400) return;
+      const docId = sanitizeDocId(v.id);
+      if (!existingIds.vehicles.has(docId)) {
+        batch.set(doc(db!, 'pesv_vehiculos', docId), toFirestoreVehicleDoc(v, uid));
+        const owner = workersById.get(v.trabajador_id);
+        batch.set(
+          doc(db!, 'pesv_public_vehicles', docId),
+          toFirestorePublicVehicleDoc(v, owner?.nombre, uid)
+        );
+        ops += 2;
+      }
+    });
+
+    dataset.tickets.forEach((t) => {
+      if (ops >= 400) return;
+      const docId = sanitizeDocId(t.id);
+      if (!existingIds.tickets.has(docId)) {
+        batch.set(doc(db!, 'pesv_comparendos', docId), toFirestoreTicketDoc(t, uid));
+        ops++;
+      }
+    });
+
+    dataset.docs.forEach((d) => {
+      if (ops >= 400) return;
+      const docId = sanitizeDocId(d.id);
+      if (!existingIds.docs.has(docId)) {
+        batch.set(doc(db!, 'pesv_documentos', docId), toFirestoreDocumentDoc(d, uid));
+        ops++;
+      }
+    });
+
+    if (ops > 0) {
+      await batch.commit();
     }
-    return data as PesvProfile;
   },
 
-  async loadAllData(): Promise<PesvDataset & { cloudConnected: boolean; driveConnected: boolean }> {
+  subscribeToUpdates(scopedSede: string | null, onUpdate: () => void): Unsubscribe {
+    const uid = getAuthenticatedUid();
+    if (!db || !uid) return () => {};
+
+    const buildScopedQuery = (colName: string) => {
+      const colRef = collection(db!, colName);
+      if (scopedSede && scopedSede !== 'TODAS') {
+        return query(colRef, where('sede', '==', scopedSede), limit(500));
+      }
+      return query(colRef, limit(500));
+    };
+
+    const unsubs: Unsubscribe[] = [
+      onSnapshot(
+        buildScopedQuery('pesv_trabajadores'),
+        () => onUpdate(),
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'pesv_trabajadores');
+          } catch {
+            // surfaced via structured console error
+          }
+        }
+      ),
+      onSnapshot(
+        buildScopedQuery('pesv_vehiculos'),
+        () => onUpdate(),
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'pesv_vehiculos');
+          } catch {
+            // surfaced via structured console error
+          }
+        }
+      ),
+      onSnapshot(
+        buildScopedQuery('pesv_comparendos'),
+        () => onUpdate(),
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'pesv_comparendos');
+          } catch {
+            // surfaced via structured console error
+          }
+        }
+      ),
+      onSnapshot(
+        buildScopedQuery('pesv_documentos'),
+        () => onUpdate(),
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'pesv_documentos');
+          } catch {
+            // surfaced via structured console error
+          }
+        }
+      ),
+      onSnapshot(
+        query(collection(db, 'pesv_areas'), where('activo', '==', true), limit(250)),
+        () => onUpdate(),
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'pesv_areas');
+          } catch {
+            // surfaced via structured console error
+          }
+        }
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  },
+
+  async loadAllData(
+    scopedSede?: string | null
+  ): Promise<PesvDataset & { cloudConnected: boolean; driveConnected: boolean; driveError?: string }> {
     const local = readLocalPesvStore();
     const disabledNames = local.disabledAreaNames || [];
     const sstAreas = storageService.getAreas();
     let driveConnected = false;
+    let driveError: string | undefined;
     let driveData: PesvDataset | null = null;
 
     if (pesvDriveService.canAutoSync()) {
@@ -660,6 +914,8 @@ export const pesvService = {
       if (driveRes?.success && driveRes.data) {
         driveConnected = true;
         driveData = driveRes.data;
+      } else if (driveRes && !driveRes.success) {
+        driveError = driveRes.message;
       }
     }
 
@@ -684,38 +940,77 @@ export const pesvService = {
       });
     }
 
-    try {
-      const [w, v, t, d, a] = await Promise.all([
-        pesvSupabase.from('mg_trabajadores').select('*').order('nombre'),
-        pesvSupabase.from('mg_vehiculos').select('*').order('created_at', { ascending: false }),
-        pesvSupabase.from('mg_comparendos').select('*').order('fecha', { ascending: false }),
-        pesvSupabase.from('mg_documentos').select('*').order('fecha_vencimiento'),
-        pesvSupabase.from('mg_areas').select('*').eq('activo', true).order('nombre'),
-      ]);
+    const uid = getAuthenticatedUid();
+    if (!db || !uid) {
+      return {
+        workers: baseWorkers,
+        vehicles: baseVehicles,
+        tickets: baseTickets,
+        docs: baseDocs,
+        areas: baseAreas,
+        cloudConnected: false,
+        driveConnected,
+        driveError,
+      };
+    }
 
-      const hasError = [w, v, t, d, a].some((r) => Boolean(r.error));
-      if (hasError) {
-        return {
-          workers: baseWorkers,
-          vehicles: baseVehicles,
-          tickets: baseTickets,
-          docs: baseDocs,
-          areas: baseAreas,
-          cloudConnected: false,
-          driveConnected,
-        };
+    try {
+      if (auth?.currentUser) {
+        await ensureFirebaseUserDoc(auth.currentUser).catch(() => {});
       }
 
-      const remoteAreas = (a.data || []) as PesvArea[];
+      const buildScopedQuery = (colName: string) => {
+        const colRef = collection(db!, colName);
+        if (scopedSede && scopedSede !== 'TODAS') {
+          return query(colRef, where('sede', '==', scopedSede), limit(500));
+        }
+        return query(colRef, limit(500));
+      };
+
+      const [wSnap, vSnap, tSnap, dSnap, aSnap] = await Promise.all([
+        getDocs(buildScopedQuery('pesv_trabajadores')),
+        getDocs(buildScopedQuery('pesv_vehiculos')),
+        getDocs(buildScopedQuery('pesv_comparendos')),
+        getDocs(buildScopedQuery('pesv_documentos')),
+        getDocs(query(collection(db, 'pesv_areas'), where('activo', '==', true), limit(250))),
+      ]);
+
+      const remoteWorkers = wSnap.docs.map((docItem) => docItem.data() as PesvWorker);
+      const remoteVehicles = vSnap.docs.map((docItem) => docItem.data() as PesvVehicle);
+      const remoteTickets = tSnap.docs.map((docItem) => docItem.data() as PesvTicket);
+      const remoteDocs = dSnap.docs.map((docItem) => docItem.data() as PesvDocument);
+      const remoteAreas = aSnap.docs.map((docItem) => docItem.data() as PesvArea);
+
+      remoteWorkers.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || 'es'));
+      remoteVehicles.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+      remoteTickets.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+
       const mergedAreas = mergeCatalogAreas(
         remoteAreas.length > 0 ? remoteAreas : baseAreas,
         sstAreas,
         disabledNames
       );
-      const mergedWorkers = mergeById((w.data || []) as PesvWorker[], baseWorkers);
-      const mergedVehicles = mergeById((v.data || []) as PesvVehicle[], baseVehicles);
-      const mergedTickets = mergeById((t.data || []) as PesvTicket[], baseTickets);
-      const mergedDocs = mergeById((d.data || []) as PesvDocument[], baseDocs);
+      const mergedWorkers = mergeById(remoteWorkers, baseWorkers);
+      const mergedVehicles = mergeById(remoteVehicles, baseVehicles);
+      const mergedTickets = mergeById(remoteTickets, baseTickets);
+      const mergedDocs = mergeById(remoteDocs, baseDocs);
+
+      // Push any Drive/local items not yet in Firestore
+      await this.syncPendingDriveOrLocalToFirestore(
+        {
+          workers: mergedWorkers,
+          vehicles: mergedVehicles,
+          tickets: mergedTickets,
+          docs: mergedDocs,
+          areas: mergedAreas,
+        },
+        {
+          workers: new Set(remoteWorkers.map((x) => sanitizeDocId(x.id))),
+          vehicles: new Set(remoteVehicles.map((x) => sanitizeDocId(x.id))),
+          tickets: new Set(remoteTickets.map((x) => sanitizeDocId(x.id))),
+          docs: new Set(remoteDocs.map((x) => sanitizeDocId(x.id))),
+        }
+      ).catch(() => {});
 
       writeLocalPesvStore({
         workers: mergedWorkers,
@@ -734,8 +1029,14 @@ export const pesvService = {
         areas: mergedAreas,
         cloudConnected: true,
         driveConnected,
+        driveError,
       };
-    } catch {
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'pesv_trabajadores');
+      } catch {
+        // Fallback smoothly to Drive/local if permissions differ
+      }
       return {
         workers: baseWorkers,
         vehicles: baseVehicles,
@@ -744,6 +1045,7 @@ export const pesvService = {
         areas: baseAreas,
         cloudConnected: false,
         driveConnected,
+        driveError,
       };
     }
   },
@@ -758,6 +1060,7 @@ export const pesvService = {
     }
 
     const now = new Date().toISOString();
+    const uid = getAuthenticatedUid();
     let savedWorker: PesvWorker;
     if (editingId) {
       const idx = store.workers.findIndex((w) => w.id === editingId);
@@ -765,12 +1068,19 @@ export const pesvService = {
         savedWorker = { ...store.workers[idx], ...payload, updated_at: now };
         store.workers[idx] = savedWorker;
       } else {
-        savedWorker = { id: editingId, ...payload, created_at: now, updated_at: now };
+        savedWorker = {
+          id: editingId,
+          ownerUid: uid || undefined,
+          ...payload,
+          created_at: now,
+          updated_at: now,
+        };
         store.workers.unshift(savedWorker);
       }
     } else {
       savedWorker = {
         id: crypto.randomUUID(),
+        ownerUid: uid || undefined,
         ...payload,
         created_at: now,
         updated_at: now,
@@ -783,24 +1093,34 @@ export const pesvService = {
       await pesvDriveService.pushAction('savePesvWorker', { worker: savedWorker });
     }
 
-    try {
-      if (editingId) {
-        await pesvSupabase.from('mg_trabajadores').update(payload).eq('id', editingId);
-      } else {
-        await pesvSupabase.from('mg_trabajadores').insert({ id: savedWorker.id, ...payload });
+    if (db && uid) {
+      const docId = sanitizeDocId(savedWorker.id);
+      const docRef = doc(db, 'pesv_trabajadores', docId);
+      try {
+        await setDoc(docRef, toFirestoreWorkerDoc(savedWorker, uid), { merge: true });
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          editingId ? OperationType.UPDATE : OperationType.CREATE,
+          `pesv_trabajadores/${docId}`
+        );
       }
-    } catch {
-      // Optional Supabase sync
     }
   },
 
   async toggleWorkerState(worker: PesvWorker, nextState: 'Activo' | 'Inactivo'): Promise<void> {
+    const now = new Date().toISOString();
     const store = readLocalPesvStore();
     const idx = store.workers.findIndex((w) => w.id === worker.id);
+    const updatedWorker: PesvWorker =
+      idx >= 0
+        ? { ...store.workers[idx], estado: nextState, updated_at: now }
+        : { ...worker, estado: nextState, updated_at: now };
+
     if (idx >= 0) {
-      store.workers[idx] = { ...store.workers[idx], estado: nextState, updated_at: new Date().toISOString() };
+      store.workers[idx] = updatedWorker;
     } else {
-      store.workers.unshift({ ...worker, estado: nextState, updated_at: new Date().toISOString() });
+      store.workers.unshift(updatedWorker);
     }
     writeLocalPesvStore(store);
 
@@ -811,13 +1131,15 @@ export const pesvService = {
       });
     }
 
-    try {
-      await pesvSupabase
-        .from('mg_trabajadores')
-        .update({ estado: nextState })
-        .eq('id', worker.id);
-    } catch {
-      // Optional Supabase sync
+    const uid = getAuthenticatedUid();
+    if (db && uid) {
+      const docId = sanitizeDocId(worker.id);
+      const docRef = doc(db, 'pesv_trabajadores', docId);
+      try {
+        await setDoc(docRef, toFirestoreWorkerDoc(updatedWorker, uid), { merge: true });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `pesv_trabajadores/${docId}`);
+      }
     }
   },
 
@@ -838,25 +1160,18 @@ export const pesvService = {
       await pesvDriveService.pushAction('deletePesvWorker', { workerId });
     }
 
-    try {
-      await pesvSupabase.rpc('mg_eliminar_trabajador_sin_historial', {
-        p_trabajador_id: workerId,
-      });
-    } catch {
-      // Optional Supabase sync
+    const uid = getAuthenticatedUid();
+    if (db && uid) {
+      const docId = sanitizeDocId(workerId);
+      try {
+        await deleteDoc(doc(db, 'pesv_trabajadores', docId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `pesv_trabajadores/${docId}`);
+      }
     }
   },
 
   async nextInternalVehicleCode(tipo: string, currentVehicles: PesvVehicle[]): Promise<string> {
-    try {
-      const { data, error } = await pesvSupabase.rpc('mg_siguiente_codigo_vehiculo', {
-        p_tipo: tipo,
-      });
-      if (!error && data) return String(data);
-    } catch {
-      // Fallback to local counter
-    }
-
     const prefix = getExpectedInternalPrefix(tipo);
     const rx = new RegExp(`^${prefix}(\\d+)$`);
     let maxNum = 0;
@@ -886,28 +1201,37 @@ export const pesvService = {
     }
 
     const now = new Date().toISOString();
+    const uid = getAuthenticatedUid();
     let savedVehicle: PesvVehicle;
     if (editingId) {
       const idx = store.vehicles.findIndex((v) => v.id === editingId);
       if (idx >= 0) {
-        savedVehicle = { ...store.vehicles[idx], ...row };
+        savedVehicle = { ...store.vehicles[idx], ...row, updated_at: now };
         store.vehicles[idx] = savedVehicle;
       } else {
-        savedVehicle = { id: editingId, ...row, created_at: now };
+        savedVehicle = {
+          id: editingId,
+          ownerUid: uid || undefined,
+          ...row,
+          created_at: now,
+          updated_at: now,
+        };
         store.vehicles.unshift(savedVehicle);
       }
     } else {
       savedVehicle = {
         id: crypto.randomUUID(),
+        ownerUid: uid || undefined,
         ...row,
         created_at: now,
+        updated_at: now,
       };
       store.vehicles.unshift(savedVehicle);
     }
     writeLocalPesvStore(store);
 
+    const owner = store.workers.find((w) => w.id === savedVehicle.trabajador_id);
     if (pesvDriveService.canAutoSync()) {
-      const owner = store.workers.find((w) => w.id === savedVehicle.trabajador_id);
       await pesvDriveService.pushAction('savePesvVehicle', {
         vehicle: savedVehicle,
         workerName: owner?.nombre || '',
@@ -915,23 +1239,39 @@ export const pesvService = {
       });
     }
 
-    try {
-      if (editingId) {
-        await pesvSupabase.from('mg_vehiculos').update(row).eq('id', editingId);
-      } else {
-        await pesvSupabase.from('mg_vehiculos').insert({ id: savedVehicle.id, ...row });
+    if (db && uid) {
+      const docId = sanitizeDocId(savedVehicle.id);
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'pesv_vehiculos', docId), toFirestoreVehicleDoc(savedVehicle, uid), {
+          merge: true,
+        });
+        batch.set(
+          doc(db, 'pesv_public_vehicles', docId),
+          toFirestorePublicVehicleDoc(savedVehicle, owner?.nombre, uid),
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          editingId ? OperationType.UPDATE : OperationType.CREATE,
+          `pesv_vehiculos/${docId}`
+        );
       }
-    } catch {
-      // Optional Supabase sync
     }
   },
 
   async saveTicket(row: Omit<PesvTicket, 'id'>): Promise<PesvTicket> {
     const store = readLocalPesvStore();
+    const now = new Date().toISOString();
+    const uid = getAuthenticatedUid();
     const saved: PesvTicket = {
       id: crypto.randomUUID(),
+      ownerUid: uid || undefined,
       ...row,
-      created_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     };
     store.tickets.unshift(saved);
     writeLocalPesvStore(store);
@@ -948,15 +1288,13 @@ export const pesvService = {
       });
     }
 
-    try {
-      const { data, error } = await pesvSupabase
-        .from('mg_comparendos')
-        .insert({ id: saved.id, ...row })
-        .select()
-        .single();
-      if (!error && data) return data as PesvTicket;
-    } catch {
-      // Optional Supabase sync
+    if (db && uid) {
+      const docId = sanitizeDocId(saved.id);
+      try {
+        await setDoc(doc(db, 'pesv_comparendos', docId), toFirestoreTicketDoc(saved, uid));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `pesv_comparendos/${docId}`);
+      }
     }
 
     return saved;
@@ -973,12 +1311,14 @@ export const pesvService = {
     }
   ): Promise<void> {
     const docId = crypto.randomUUID();
+    const uid = getAuthenticatedUid();
     const path = `documentos/${vehicle.sede}/${vehicle.id}/${docId}-${payload.file.name}`;
     const dataUrl = await fileToDataUrl(payload.file);
     const store = readLocalPesvStore();
 
     const newDoc: PesvDocument = {
       id: docId,
+      ownerUid: uid || undefined,
       vehiculo_id: vehicle.id,
       sede: vehicle.sede,
       nombre_documento: payload.nombre_documento,
@@ -1009,40 +1349,43 @@ export const pesvService = {
       }
     }
 
+    // Upload to Firebase Storage as fallback if Drive did not generate a URL
+    if (storage && uid && !/^https?:\/\//i.test(newDoc.archivo_path)) {
+      try {
+        const sRef = storageRef(storage, path);
+        await uploadBytes(sRef, payload.file);
+        newDoc.archivo_path = await getDownloadURL(sRef);
+      } catch {
+        // Keep local path fallback
+      }
+    }
+
     store.docs.unshift(newDoc);
     writeLocalPesvStore(store);
 
-    try {
-      const up = await pesvSupabase.storage.from('mg-archivos').upload(path, payload.file);
-      if (!up.error) {
-        await pesvSupabase.from('mg_documentos').insert({
-          id: docId,
-          vehiculo_id: vehicle.id,
-          sede: vehicle.sede,
-          nombre_documento: payload.nombre_documento,
-          numero_documento: payload.numero_documento,
-          fecha_expedicion: payload.fecha_expedicion,
-          fecha_vencimiento: payload.fecha_vencimiento,
-          archivo_path: path,
-        });
+    if (db && uid) {
+      const safeDocId = sanitizeDocId(docId);
+      try {
+        await setDoc(doc(db, 'pesv_documentos', safeDocId), toFirestoreDocumentDoc(newDoc, uid));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `pesv_documentos/${safeDocId}`);
       }
-    } catch {
-      // Optional Supabase sync
     }
   },
 
-  async getDocumentUrl(doc: PesvDocument): Promise<string> {
-    if (doc.local_data_url) return doc.local_data_url;
-    if (doc.archivo_path && /^https?:\/\//i.test(doc.archivo_path)) {
-      return doc.archivo_path;
+  async getDocumentUrl(docItem: PesvDocument): Promise<string> {
+    if (docItem.local_data_url) return docItem.local_data_url;
+    if (docItem.archivo_path && /^https?:\/\//i.test(docItem.archivo_path)) {
+      return docItem.archivo_path;
     }
-    const { data, error } = await pesvSupabase.storage
-      .from('mg-archivos')
-      .createSignedUrl(doc.archivo_path, 120);
-    if (error || !data?.signedUrl) {
-      throw new Error(error?.message || 'No fue posible obtener el archivo.');
+    if (storage && docItem.archivo_path) {
+      try {
+        return await getDownloadURL(storageRef(storage, docItem.archivo_path));
+      } catch {
+        // fall through
+      }
     }
-    return data.signedUrl;
+    throw new Error('No fue posible obtener la URL del documento.');
   },
 
   async saveArea(nombre: string, editingId?: string): Promise<void> {
@@ -1059,6 +1402,8 @@ export const pesvService = {
     );
     if (dup) throw new Error('Ya existe un área con ese nombre.');
 
+    const now = new Date().toISOString();
+    const uid = getAuthenticatedUid();
     let oldNombre: string | undefined;
     let savedArea: PesvArea;
     if (editingId) {
@@ -1066,14 +1411,28 @@ export const pesvService = {
       const mergedExisting = currentMerged.find((a) => a.id === editingId);
       oldNombre = idx >= 0 ? store.areas[idx].nombre : mergedExisting?.nombre;
       if (idx >= 0) {
-        savedArea = { ...store.areas[idx], nombre: cleanNombre, activo: true };
+        savedArea = { ...store.areas[idx], nombre: cleanNombre, activo: true, updated_at: now };
         store.areas[idx] = savedArea;
       } else {
-        savedArea = { id: editingId, nombre: cleanNombre, activo: true };
+        savedArea = {
+          id: editingId,
+          ownerUid: uid || undefined,
+          nombre: cleanNombre,
+          activo: true,
+          created_at: now,
+          updated_at: now,
+        };
         store.areas.push(savedArea);
       }
     } else {
-      savedArea = { id: crypto.randomUUID(), nombre: cleanNombre, activo: true };
+      savedArea = {
+        id: crypto.randomUUID(),
+        ownerUid: uid || undefined,
+        nombre: cleanNombre,
+        activo: true,
+        created_at: now,
+        updated_at: now,
+      };
       store.areas.push(savedArea);
     }
 
@@ -1115,14 +1474,19 @@ export const pesvService = {
       ]);
     }
 
-    try {
-      if (editingId) {
-        await pesvSupabase.from('mg_areas').update({ nombre: cleanNombre }).eq('id', editingId);
-      } else {
-        await pesvSupabase.from('mg_areas').insert({ id: savedArea.id, nombre: cleanNombre, activo: true });
+    if (db && uid) {
+      const docId = sanitizeDocId(savedArea.id);
+      try {
+        await setDoc(doc(db, 'pesv_areas', docId), toFirestoreAreaDoc(savedArea, uid), {
+          merge: true,
+        });
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          editingId ? OperationType.UPDATE : OperationType.CREATE,
+          `pesv_areas/${docId}`
+        );
       }
-    } catch {
-      // Optional Supabase sync
     }
   },
 
@@ -1159,17 +1523,22 @@ export const pesvService = {
       ]);
     }
 
-    try {
-      await pesvSupabase
-        .from('mg_areas')
-        .update({ activo: false })
-        .eq('id', areaId);
-    } catch {
-      // Optional Supabase sync
+    const uid = getAuthenticatedUid();
+    if (db && uid && targetArea) {
+      const docId = sanitizeDocId(areaId);
+      try {
+        await setDoc(
+          doc(db, 'pesv_areas', docId),
+          toFirestoreAreaDoc({ ...targetArea, activo: false, updated_at: new Date().toISOString() }, uid),
+          { merge: true }
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `pesv_areas/${docId}`);
+      }
     }
   },
 
-  // Public QR RPCs (Supabase + Google Drive + Local cache + QR fallback)
+  // Public QR lookups (Firebase Firestore non-PII badge + Google Drive + Local cache + QR fallback)
   async getPublicVehicle(
     vehicleId: string,
     fallbackData?: PesvPublicVehicleData | null
@@ -1184,19 +1553,32 @@ export const pesvService = {
           (x.codigo_interno && x.codigo_interno.trim().toUpperCase() === upperId)
       );
 
-    // 1. Live Supabase RPC
-    try {
-      const { data, error } = await pesvSupabase.rpc('mg_consultar_vehiculo_publico', {
-        p_id: cleanId,
-      });
-      if (!error && data && (data as PesvPublicVehicleData).identificacion) {
-        return data as PesvPublicVehicleData;
+    // 1. Live Firebase Firestore single-doc public badge lookup (zero PII)
+    if (db && cleanId) {
+      const safeId = sanitizeDocId(cleanId);
+      try {
+        const snap = await getDoc(doc(db, 'pesv_public_vehicles', safeId));
+        if (snap.exists()) {
+          const data = snap.data() as PesvPublicVehicleData;
+          if (data?.identificacion) {
+            return {
+              id: data.id || safeId,
+              tipo: data.tipo || 'Vehículo',
+              identificacion: data.identificacion,
+              responsable: data.responsable || fallbackData?.responsable,
+              area: data.area,
+              sede: data.sede,
+              soat_vencimiento: data.soat_vencimiento || null,
+              tecnomecanica_vencimiento: data.tecnomecanica_vencimiento || null,
+            };
+          }
+        }
+      } catch {
+        // Fall through to Google Drive / local / QR fallback
       }
-    } catch {
-      // fall through to Google Drive / local lookup
     }
 
-    // 2. Live Google Drive lookup (works across phones & browsers when Apps Script URL is set)
+    // 2. Live Google Drive lookup
     if (pesvDriveService.canAutoSync()) {
       const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
       if (driveRes?.success && driveRes.data) {
@@ -1248,7 +1630,7 @@ export const pesvService = {
       };
     }
 
-    // 4. Compact QR payload fallback (guarantees visibility even offline / cross-device before env Drive)
+    // 4. Compact QR payload fallback
     if (fallbackData) {
       return fallbackData;
     }
@@ -1256,17 +1638,27 @@ export const pesvService = {
     return null;
   },
 
-  async searchPublicVehicles(query: string): Promise<PesvPublicSearchResult[]> {
-    let remoteResults: PesvPublicSearchResult[] = [];
-    try {
-      const { data, error } = await pesvSupabase.rpc('mg_buscar_vehiculo_comparendo_publico', {
-        p_busqueda: query,
-      });
-      if (!error && Array.isArray(data)) {
-        remoteResults = data as PesvPublicSearchResult[];
+  async searchPublicVehicles(queryText: string): Promise<PesvPublicSearchResult[]> {
+    const qUpper = queryText.trim().toUpperCase();
+    const remoteResults: PesvPublicSearchResult[] = [];
+
+    const uid = getAuthenticatedUid();
+    if (db && uid) {
+      try {
+        const snap = await getDocs(query(collection(db, 'pesv_public_vehicles'), limit(300)));
+        snap.docs.forEach((d) => {
+          const data = d.data() as PesvPublicVehicleData;
+          if (data.identificacion && data.identificacion.toUpperCase().includes(qUpper)) {
+            remoteResults.push({
+              id: data.id || d.id,
+              tipo: data.tipo || 'Vehículo',
+              identificacion: data.identificacion,
+            });
+          }
+        });
+      } catch {
+        // ignore if permissions disallow list
       }
-    } catch {
-      // ignore and merge Drive/local
     }
 
     if (pesvDriveService.canAutoSync()) {
@@ -1284,12 +1676,11 @@ export const pesvService = {
     }
 
     const store = readLocalPesvStore();
-    const q = query.trim().toUpperCase();
     const localResults: PesvPublicSearchResult[] = store.vehicles
       .filter(
         (v) =>
-          (v.placa && v.placa.toUpperCase().includes(q)) ||
-          (v.codigo_interno && v.codigo_interno.toUpperCase().includes(q))
+          (v.placa && v.placa.toUpperCase().includes(qUpper)) ||
+          (v.codigo_interno && v.codigo_interno.toUpperCase().includes(qUpper))
       )
       .map((v) => ({
         id: v.id,
@@ -1320,13 +1711,6 @@ export const pesvService = {
     },
     fallbackVehicle?: PesvPublicVehicleData | null
   ): Promise<string> {
-    try {
-      const { data, error } = await pesvSupabase.rpc('mg_registrar_comparendo_publico', payload);
-      if (!error && data) return String(data);
-    } catch {
-      // fall through to Drive / local
-    }
-
     if (pesvDriveService.canAutoSync()) {
       const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
       if (driveRes?.success && driveRes.data) {
@@ -1347,9 +1731,12 @@ export const pesvService = {
       throw new Error('No se encontró el vehículo.');
     }
 
-    const consecutivo = `MG-PUB-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`;
+    const uid = getAuthenticatedUid();
+    const now = new Date().toISOString();
+    const consecutivo = `MG-PUB-${now.replace(/\D/g, '').slice(0, 14)}`;
     const newTicket: PesvTicket = {
       id: crypto.randomUUID(),
+      ownerUid: uid || undefined,
       consecutivo,
       trabajador_id: v?.trabajador_id || '',
       vehiculo_id: v?.id || payload.p_vehiculo_id,
@@ -1361,7 +1748,8 @@ export const pesvService = {
       respuestas: payload.p_respuestas,
       hallazgos: payload.p_hallazgos,
       estado_seguimiento: 'Pendiente',
-      created_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     };
     store.tickets.unshift(newTicket);
     writeLocalPesvStore(store);
@@ -1375,6 +1763,15 @@ export const pesvService = {
         vehicleLabel: v ? getPesvVehicleLabel(v) : fallbackVehicle?.identificacion || '',
         vehicleType: v?.tipo || fallbackVehicle?.tipo || '',
       });
+    }
+
+    if (db && uid) {
+      const docId = sanitizeDocId(newTicket.id);
+      try {
+        await setDoc(doc(db, 'pesv_comparendos', docId), toFirestoreTicketDoc(newTicket, uid));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `pesv_comparendos/${docId}`);
+      }
     }
 
     return consecutivo;

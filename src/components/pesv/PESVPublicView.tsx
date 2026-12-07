@@ -9,7 +9,7 @@ import {
   formatPesvDate,
   isNoPlateVehicleType,
   pesvService,
-} from '../../services/pesvSupabaseService';
+} from '../../services/pesvFirebaseService';
 
 interface PESVPublicViewProps {
   mode: 'vehicle' | 'ticket';

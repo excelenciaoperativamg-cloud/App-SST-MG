@@ -1,115 +1,451 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Default deny all
+
+    // Pillar 1 / Global Safety Net: Default deny all
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper functions
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'excelenciaoperativamg@gmail.com';
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        getUserData().role == 'admin' ||
-        request.auth.token.email == 'excelenciaoperativamg@gmail.com'
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        hasUserDoc() &&
+        getUserData().role == 'admin' &&
+        getUserData().active == true
       );
     }
 
     function isSSTLead() {
-      return isSignedIn() && (isAdmin() || getUserData().role == 'sst_lead');
-    }
-
-    function isSiteLead(siteId) {
-      return isSignedIn() && (
-        isAdmin() || 
-        isSSTLead() || 
-        (getUserData().role == 'site_lead' && getUserData().siteId == siteId)
+      return isAdmin() || (
+        isVerifiedUser() &&
+        hasUserDoc() &&
+        getUserData().role == 'sst_lead' &&
+        getUserData().active == true
       );
     }
 
-    function isViewer() {
-      return isSignedIn();
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        hasUserDoc() &&
+        getUserData().active == true
+      );
     }
 
-    // Users Collection
+    function matchesUserSede(sedeCode) {
+      return hasUserDoc() && (
+        getUserData().siteId == 'TODAS' ||
+        getUserData().siteId == sedeCode ||
+        getUserData().siteId == ('MG-' + sedeCode)
+      );
+    }
+
+    function canReadPesvSede(sedeCode) {
+      return isAdmin() || isSSTLead() || (
+        isActiveUser() && matchesUserSede(sedeCode)
+      );
+    }
+
+    function canWritePesvSede(sedeCode) {
+      return isAdmin() || isSSTLead() || (
+        isActiveUser() &&
+        getUserData().role == 'site_lead' &&
+        matchesUserSede(sedeCode)
+      );
+    }
+
+    function isValidOptString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+
+    function isValidUserCreate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'siteId', 'active', 'createdAt']) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() <= 180 &&
+        isValidOptString(data, 'displayName', 120) &&
+        data.role in ['admin', 'sst_lead', 'site_lead', 'viewer'] &&
+        isValidOptString(data, 'siteId', 32) &&
+        (!('active' in data) || data.active is bool) &&
+        isValidOptString(data, 'createdAt', 64);
+    }
+
+    function isValidUserUpdate(data, userId) {
+      return isValidUserCreate(data, userId) &&
+        data.uid == existing().uid;
+    }
+
+    function isValidPesvWorker(data, workerId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'nombre', 'cedula', 'area', 'sede', 'tipo_usuario', 'estado']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'nombre', 'cedula', 'area', 'sede', 'tipo_usuario', 'estado', 'created_at', 'updated_at']) &&
+        data.id == workerId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 160 &&
+        data.cedula is string && data.cedula.size() > 0 && data.cedula.size() <= 32 &&
+        data.area is string && data.area.size() > 0 && data.area.size() <= 120 &&
+        data.sede is string && data.sede.size() > 0 && data.sede.size() <= 16 &&
+        data.tipo_usuario is string && data.tipo_usuario.size() > 0 && data.tipo_usuario.size() <= 40 &&
+        data.estado in ['Activo', 'Inactivo'] &&
+        isValidOptString(data, 'created_at', 64) &&
+        isValidOptString(data, 'updated_at', 64);
+    }
+
+    function isValidPesvVehicle(data, vehicleId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'tipo', 'trabajador_id', 'cedula_responsable', 'area', 'sede']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'tipo', 'placa', 'tarjeta_propiedad', 'codigo_interno',
+          'trabajador_id', 'cedula_responsable', 'area', 'sede', 'foto_path',
+          'soat_vencimiento', 'tecnomecanica_vencimiento', 'licencia_vencimiento',
+          'created_at', 'updated_at'
+        ]) &&
+        data.id == vehicleId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.tipo is string && data.tipo.size() > 0 && data.tipo.size() <= 64 &&
+        isValidOptString(data, 'placa', 24) &&
+        isValidOptString(data, 'tarjeta_propiedad', 64) &&
+        isValidOptString(data, 'codigo_interno', 32) &&
+        data.trabajador_id is string && data.trabajador_id.size() > 0 && data.trabajador_id.size() <= 128 &&
+        data.cedula_responsable is string && data.cedula_responsable.size() > 0 && data.cedula_responsable.size() <= 32 &&
+        data.area is string && data.area.size() > 0 && data.area.size() <= 120 &&
+        data.sede is string && data.sede.size() > 0 && data.sede.size() <= 16 &&
+        isValidOptString(data, 'foto_path', 500) &&
+        isValidOptString(data, 'soat_vencimiento', 32) &&
+        isValidOptString(data, 'tecnomecanica_vencimiento', 32) &&
+        isValidOptString(data, 'licencia_vencimiento', 32) &&
+        isValidOptString(data, 'created_at', 64) &&
+        isValidOptString(data, 'updated_at', 64);
+    }
+
+    function isValidPesvTicket(data, ticketId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'consecutivo', 'trabajador_id', 'vehiculo_id',
+          'sede', 'fecha', 'respuestas', 'hallazgos', 'estado_seguimiento'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'consecutivo', 'trabajador_id', 'vehiculo_id',
+          'sede', 'fecha', 'hora', 'lugar', 'observaciones',
+          'respuestas', 'hallazgos', 'estado_seguimiento', 'created_at', 'updated_at'
+        ]) &&
+        data.id == ticketId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.consecutivo is string && data.consecutivo.size() > 0 && data.consecutivo.size() <= 64 &&
+        data.trabajador_id is string && data.trabajador_id.size() <= 128 &&
+        data.vehiculo_id is string && data.vehiculo_id.size() > 0 && data.vehiculo_id.size() <= 128 &&
+        data.sede is string && data.sede.size() > 0 && data.sede.size() <= 16 &&
+        data.fecha is string && data.fecha.size() > 0 && data.fecha.size() <= 32 &&
+        isValidOptString(data, 'hora', 16) &&
+        isValidOptString(data, 'lugar', 250) &&
+        isValidOptString(data, 'observaciones', 3000) &&
+        data.respuestas is map && data.respuestas.size() <= 30 &&
+        data.hallazgos is list && data.hallazgos.size() <= 20 &&
+        (data.hallazgos.size() == 0 || data.hallazgos[0] is string) &&
+        data.estado_seguimiento in ['Pendiente', 'En seguimiento', 'Cerrado'] &&
+        isValidOptString(data, 'created_at', 64) &&
+        isValidOptString(data, 'updated_at', 64);
+    }
+
+    function isValidPesvDocument(data, docId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'vehiculo_id', 'sede', 'nombre_documento', 'archivo_path']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'vehiculo_id', 'sede', 'nombre_documento',
+          'numero_documento', 'fecha_expedicion', 'fecha_vencimiento', 'archivo_path', 'created_at'
+        ]) &&
+        data.id == docId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.vehiculo_id is string && data.vehiculo_id.size() > 0 && data.vehiculo_id.size() <= 128 &&
+        data.sede is string && data.sede.size() > 0 && data.sede.size() <= 16 &&
+        data.nombre_documento is string && data.nombre_documento.size() > 0 && data.nombre_documento.size() <= 120 &&
+        isValidOptString(data, 'numero_documento', 80) &&
+        isValidOptString(data, 'fecha_expedicion', 32) &&
+        isValidOptString(data, 'fecha_vencimiento', 32) &&
+        data.archivo_path is string && data.archivo_path.size() > 0 && data.archivo_path.size() <= 500 &&
+        isValidOptString(data, 'created_at', 64);
+    }
+
+    function isValidPesvArea(data, areaId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'nombre', 'activo']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'nombre', 'activo', 'created_at', 'updated_at']) &&
+        data.id == areaId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 120 &&
+        data.activo is bool &&
+        isValidOptString(data, 'created_at', 64) &&
+        isValidOptString(data, 'updated_at', 64);
+    }
+
+    function isValidPesvPublicVehicle(data, vehicleId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'tipo', 'identificacion', 'area', 'sede']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'tipo', 'identificacion', 'responsable',
+          'area', 'sede', 'soat_vencimiento', 'tecnomecanica_vencimiento', 'updated_at'
+        ]) &&
+        data.id == vehicleId &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.tipo is string && data.tipo.size() > 0 && data.tipo.size() <= 64 &&
+        data.identificacion is string && data.identificacion.size() > 0 && data.identificacion.size() <= 64 &&
+        isValidOptString(data, 'responsable', 160) &&
+        data.area is string && data.area.size() > 0 && data.area.size() <= 120 &&
+        data.sede is string && data.sede.size() > 0 && data.sede.size() <= 16 &&
+        isValidOptString(data, 'soat_vencimiento', 32) &&
+        isValidOptString(data, 'tecnomecanica_vencimiento', 32) &&
+        isValidOptString(data, 'updated_at', 64);
+    }
+
+    // ==================== EXISTING SG-SST COLLECTIONS ====================
+
     match /users/{userId} {
-      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow create: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow update: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow delete: if isAdmin();
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidUserCreate(incoming(), userId) && (
+        isAdmin() ||
+        (request.auth.uid == userId && incoming().role == 'viewer')
+      );
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidUserUpdate(incoming(), userId) && (
+        isAdmin() ||
+        (
+          request.auth.uid == userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Catalogs: Sedes, Supervisores, EPS, ARL
     match /sedes/{sedeId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(sedeId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && existing().codigo is string;
+      allow create, update: if isValidId(sedeId) && isAdmin();
+      allow delete: if isValidId(sedeId) && isAdmin();
     }
 
     match /supervisores/{supId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(supId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && existing().sedeId is string;
+      allow create, update, delete: if isValidId(supId) && isAdmin();
     }
 
     match /eps/{epsId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(epsId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && existing().nombre is string;
+      allow create, update, delete: if isValidId(epsId) && isAdmin();
     }
 
     match /arl/{arlId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow get: if isValidId(arlId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && existing().nombre is string;
+      allow create, update, delete: if isValidId(arlId) && isAdmin();
     }
 
-    // Maestro de Personal
     match /personnel/{workerId} {
-      allow read: if isSignedIn();
-      allow create, update: if isAdmin() || isSSTLead();
+      allow get: if isValidId(workerId) && isActiveUser();
+      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sedeId));
+      allow create, update: if isValidId(workerId) && (isAdmin() || isSSTLead());
       allow delete: if false; // Regla de oro: No eliminar físicamente trabajadores
     }
 
     match /import_history/{historyId} {
-      allow read: if isAdmin() || isSSTLead();
-      allow create: if isAdmin() || isSSTLead();
-      allow update, delete: if false; // Inmutable
+      allow get: if isValidId(historyId) && (isAdmin() || isSSTLead());
+      allow list: if isAdmin() || isSSTLead();
+      allow create: if isValidId(historyId) && (isAdmin() || isSSTLead());
+      allow update, delete: if false;
     }
 
-    // Registros SST
     match /sst_records/{recordId} {
-      allow read: if isSignedIn() && (
+      allow get: if isValidId(recordId) && (
         isAdmin() ||
         isSSTLead() ||
-        (getUserData().role == 'site_lead' && resource.data.sedeId == getUserData().siteId) ||
-        getUserData().role == 'viewer'
+        (isActiveUser() && matchesUserSede(existing().sedeId))
       );
-
-      allow create: if isSignedIn() && (
+      allow list: if isAdmin() || isSSTLead() || (
+        isActiveUser() && matchesUserSede(existing().sedeId)
+      );
+      allow create: if isValidId(recordId) && (
         isAdmin() ||
         isSSTLead() ||
-        (getUserData().role == 'site_lead' && request.resource.data.sedeId == getUserData().siteId)
+        (isActiveUser() && getUserData().role == 'site_lead' && matchesUserSede(incoming().sedeId))
       );
-
-      allow update: if isSignedIn() && (
+      allow update: if isValidId(recordId) && (
         isAdmin() ||
         isSSTLead() ||
-        (getUserData().role == 'site_lead' && resource.data.sedeId == getUserData().siteId)
+        (isActiveUser() && getUserData().role == 'site_lead' && matchesUserSede(existing().sedeId))
       );
-
-      allow delete: if isAdmin();
+      allow delete: if isValidId(recordId) && isAdmin();
     }
 
-    // Auditoría (Inmutable)
     match /audit_logs/{logId} {
-      allow read: if isAdmin() || isSSTLead();
-      allow create: if isSignedIn();
-      allow update, delete: if false; // Nunca modificable ni eliminable
+      allow get: if isValidId(logId) && (isAdmin() || isSSTLead());
+      allow list: if isAdmin() || isSSTLead();
+      allow create: if isValidId(logId) && isVerifiedUser();
+      allow update, delete: if false;
+    }
+
+    // ==================== PESV MOVILIDAD SEGURA COLLECTIONS ====================
+
+    match /pesv_trabajadores/{workerId} {
+      allow get: if isValidId(workerId) && canReadPesvSede(existing().sede);
+      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow create: if isValidId(workerId) &&
+        isVerifiedUser() &&
+        isValidPesvWorker(incoming(), workerId) &&
+        incoming().ownerUid == request.auth.uid &&
+        canWritePesvSede(incoming().sede);
+      allow update: if isValidId(workerId) &&
+        isVerifiedUser() &&
+        isValidPesvWorker(incoming(), workerId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
+        canWritePesvSede(existing().sede) &&
+        canWritePesvSede(incoming().sede) &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cedula', 'area', 'sede', 'tipo_usuario', 'estado', 'updated_at'])
+        );
+      allow delete: if isValidId(workerId) && isAdmin();
+    }
+
+    match /pesv_vehiculos/{vehicleId} {
+      allow get: if isValidId(vehicleId) && canReadPesvSede(existing().sede);
+      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow create: if isValidId(vehicleId) &&
+        isVerifiedUser() &&
+        isValidPesvVehicle(incoming(), vehicleId) &&
+        incoming().ownerUid == request.auth.uid &&
+        canWritePesvSede(incoming().sede);
+      allow update: if isValidId(vehicleId) &&
+        isVerifiedUser() &&
+        isValidPesvVehicle(incoming(), vehicleId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
+        canWritePesvSede(existing().sede) &&
+        canWritePesvSede(incoming().sede) &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tipo', 'placa', 'tarjeta_propiedad', 'codigo_interno',
+            'trabajador_id', 'cedula_responsable', 'area', 'sede', 'foto_path',
+            'soat_vencimiento', 'tecnomecanica_vencimiento', 'licencia_vencimiento', 'updated_at'
+          ])
+        );
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    match /pesv_comparendos/{ticketId} {
+      allow get: if isValidId(ticketId) && canReadPesvSede(existing().sede);
+      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow create: if isValidId(ticketId) &&
+        isVerifiedUser() &&
+        isValidPesvTicket(incoming(), ticketId) &&
+        incoming().ownerUid == request.auth.uid &&
+        canWritePesvSede(incoming().sede);
+      allow update: if isValidId(ticketId) &&
+        isVerifiedUser() &&
+        isValidPesvTicket(incoming(), ticketId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
+        canWritePesvSede(existing().sede) &&
+        canWritePesvSede(incoming().sede) &&
+        (
+          isAdmin() ||
+          (
+            existing().estado_seguimiento != 'Cerrado' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['estado_seguimiento', 'observaciones', 'updated_at'])
+          )
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    match /pesv_documentos/{docId} {
+      allow get: if isValidId(docId) && canReadPesvSede(existing().sede);
+      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow create: if isValidId(docId) &&
+        isVerifiedUser() &&
+        isValidPesvDocument(incoming(), docId) &&
+        incoming().ownerUid == request.auth.uid &&
+        canWritePesvSede(incoming().sede);
+      allow update: if isValidId(docId) && isAdmin() && isValidPesvDocument(incoming(), docId);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /pesv_areas/{areaId} {
+      allow get: if isValidId(areaId) && isActiveUser();
+      allow list: if isActiveUser() && existing().activo is bool;
+      allow create: if isValidId(areaId) &&
+        isVerifiedUser() &&
+        isValidPesvArea(incoming(), areaId) &&
+        incoming().ownerUid == request.auth.uid &&
+        (isAdmin() || isSSTLead());
+      allow update: if isValidId(areaId) &&
+        isVerifiedUser() &&
+        isValidPesvArea(incoming(), areaId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
+        (isAdmin() || isSSTLead()) &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'activo', 'updated_at'])
+        );
+      allow delete: if isValidId(areaId) && isAdmin();
+    }
+
+    // Non-PII public badge card for single-doc QR lookups by ID (no cedula, no email, no tarjeta_propiedad)
+    match /pesv_public_vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if isActiveUser() && existing().sede is string;
+      allow create: if isValidId(vehicleId) &&
+        isVerifiedUser() &&
+        isValidPesvPublicVehicle(incoming(), vehicleId) &&
+        incoming().ownerUid == request.auth.uid &&
+        canWritePesvSede(incoming().sede);
+      allow update: if isValidId(vehicleId) &&
+        isVerifiedUser() &&
+        isValidPesvPublicVehicle(incoming(), vehicleId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        canWritePesvSede(existing().sede) &&
+        canWritePesvSede(incoming().sede) &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tipo', 'identificacion', 'responsable', 'area', 'sede',
+            'soat_vencimiento', 'tecnomecanica_vencimiento', 'updated_at'
+          ])
+        );
+      allow delete: if isValidId(vehicleId) && isAdmin();
     }
   }
 }

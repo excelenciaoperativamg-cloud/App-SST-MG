@@ -1,14 +1,11 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  getAuth,
   signInWithPopup,
   GoogleAuthProvider,
   User as FirebaseUser,
   onAuthStateChanged,
-  Auth,
 } from 'firebase/auth';
 import * as XLSX from 'xlsx';
-import defaultFirebaseConfig from '../../firebase-applet-config.json';
+import { auth } from '../config/firebase';
 import { AppUser, INITIAL_APP_USERS } from '../config/users';
 import { Role, SSTRecord, SSTRecordStatus } from '../types';
 import { EntregaEPPMGRecord } from '../types/epp';
@@ -37,26 +34,7 @@ function extractSpreadsheetId(input: string): string {
   return match ? match[1] : clean;
 }
 
-const resolvedFirebaseConfig = {
-  apiKey: cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_API_KEY) || defaultFirebaseConfig.apiKey,
-  authDomain: cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN) || defaultFirebaseConfig.authDomain,
-  projectId: cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_PROJECT_ID) || defaultFirebaseConfig.projectId,
-  storageBucket: cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_STORAGE_BUCKET) || defaultFirebaseConfig.storageBucket,
-  messagingSenderId:
-    cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
-    defaultFirebaseConfig.messagingSenderId,
-  appId: cleanEnvValue((import.meta as any).env?.VITE_FIREBASE_APP_ID) || defaultFirebaseConfig.appId,
-};
-
-let auth: Auth | null = null;
-try {
-  if (resolvedFirebaseConfig.apiKey && resolvedFirebaseConfig.projectId) {
-    const app = getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig);
-    auth = getAuth(app);
-  }
-} catch (err) {
-  console.warn('Firebase Auth initialization skipped:', err);
-}
+// Firebase Auth is initialized centrally in src/config/firebase.ts
 
 // Provider with Drive and Sheets scopes
 const provider = new GoogleAuthProvider();

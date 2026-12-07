@@ -17,7 +17,7 @@ import {
 import { APPS_SCRIPT_CODE, PESV_APPS_SCRIPT_CODE } from '../../config/appsScriptTemplate';
 import { TARGET_DRIVE_FOLDER } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
-import type { PesvDataset } from '../../services/pesvSupabaseService';
+import type { PesvDataset } from '../../services/pesvFirebaseService';
 
 interface PesvDriveConnectionModalProps {
   isOpen: boolean;
@@ -64,6 +64,7 @@ export const PesvDriveConnectionModal: React.FC<PesvDriveConnectionModalProps> =
   const [scriptMode, setScriptMode] = useState<'pesv' | 'unified'>('pesv');
   const [showCode, setShowCode] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copiedEnv, setCopiedEnv] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -97,6 +98,22 @@ export const PesvDriveConnectionModal: React.FC<PesvDriveConnectionModalProps> =
       document.body.removeChild(ta);
       setCopied(true);
       setTimeout(() => setCopied(false), 3000);
+    }
+  };
+
+  const vercelEnvText = [
+    `VITE_PESV_APPS_SCRIPT_URL=${webAppUrl.trim() || pesvDriveService.getEffectiveAppsScriptUrl() || 'https://script.google.com/macros/s/TU_SCRIPT_PESV/exec'}`,
+    `VITE_PESV_SPREADSHEET_ID=${spreadsheetInput.trim() || pesvDriveService.getPesvSpreadsheetId() || 'ID_DE_TU_HOJA_PESV_EN_DRIVE'}`,
+    `VITE_PUBLIC_APP_URL=${typeof window !== 'undefined' ? window.location.origin : 'https://app-sst-mg.vercel.app'}`,
+  ].join('\n');
+
+  const handleCopyVercelEnv = async () => {
+    try {
+      await navigator.clipboard.writeText(vercelEnvText);
+      setCopiedEnv(true);
+      setTimeout(() => setCopiedEnv(false), 3000);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -343,6 +360,34 @@ export const PesvDriveConnectionModal: React.FC<PesvDriveConnectionModalProps> =
               </div>
             )}
           </form>
+
+          {/* Vercel Environment Variables Box */}
+          <div className="bg-slate-900 text-slate-100 rounded-xl p-4 border border-slate-700 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-emerald-300 text-xs">
+                  Variables para Vercel (para sincronizar automáticamente en producción)
+                </h4>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  En Vercel (Settings ➔ Environment Variables) agrega estas variables y vuelve a desplegar (Redeploy):
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyVercelEnv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+              >
+                {copiedEnv ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedEnv ? 'Variables Copiadas' : 'Copiar Variables'}</span>
+              </button>
+            </div>
+            <pre className="rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-emerald-200 overflow-x-auto leading-relaxed">
+              {vercelEnvText}
+            </pre>
+            <p className="text-[11px] text-slate-400">
+              Si ya tienes <code>VITE_APPS_SCRIPT_URL</code> en Vercel y actualizaste ese mismo Script con la pestaña <strong>Script Unificado</strong>, te basta con agregar <code>VITE_PESV_SPREADSHEET_ID</code> (el ID de tu libro PESV) y <code>VITE_PUBLIC_APP_URL</code>.
+            </p>
+          </div>
 
           {/* Code Block */}
           <div className="space-y-2">

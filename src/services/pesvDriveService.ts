@@ -6,7 +6,7 @@ import type {
   PesvTicket,
   PesvVehicle,
   PesvWorker,
-} from './pesvSupabaseService';
+} from './pesvFirebaseService';
 
 const PESV_APPS_SCRIPT_KEY = 'mg_sst_pesv_apps_script_url';
 const PESV_SPREADSHEET_ID_KEY = 'mg_sst_pesv_spreadsheet_id';
@@ -231,6 +231,14 @@ export const pesvDriveService = {
       const json = await res.json();
       if (!json.success) {
         throw new Error(json.message || 'No se pudo leer el archivo PESV en Google Drive.');
+      }
+
+      if (!Array.isArray(json.workers) || !Array.isArray(json.vehicles)) {
+        return {
+          success: false,
+          message:
+            'El Apps Script conectado aún no incluye las hojas de PESV. Actualiza tu Script Unificado o pega la URL dedicada de PESV y agrega VITE_PESV_APPS_SCRIPT_URL y VITE_PESV_SPREADSHEET_ID en Vercel.',
+        };
       }
 
       if (json.spreadsheetId) {

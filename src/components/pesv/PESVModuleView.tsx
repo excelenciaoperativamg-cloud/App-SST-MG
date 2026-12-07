@@ -25,8 +25,16 @@ import {
   Link2,
   Copy,
   Check,
+  Cloud,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { useAuth } from '../../context/AuthContext';
+import {
+  auth,
+  ensureFirebaseUserDoc,
+  isFirebaseConfigured,
+  signInToFirebaseWithGoogle,
+} from '../../config/firebase';
 import { googleDriveService } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
 import { PesvDriveConnectionModal } from './PesvDriveConnectionModal';
@@ -55,10 +63,9 @@ import {
   isNoPlateVehicleType,
   mapSgsstSiteToPesv,
   pesvService,
-  pesvSupabase,
   rebuildQrUrlWithBase,
   setStoredPesvPublicBaseUrl,
-} from '../../services/pesvSupabaseService';
+} from '../../services/pesvFirebaseService';
 
 type PesvTab =
   | 'dashboard'
@@ -119,8 +126,10 @@ export const PESVModuleView: React.FC = () => {
 
   // Active sub-view — defaults directly to Resumen de Gestión Vial
   const [activeTab, setActiveTab] = useState<PesvTab>('dashboard');
-  const [realtimeSynced, setRealtimeSynced] = useState(false);
-  const [driveConnected, setDriveConnected] = useState(() => pesvDriveService.canAutoSync());
+  const [realtimeSynced, setRealtimeSynced] = useState(() => pesvService.isFirebaseAuthenticated());
+  const [connectingFirebase, setConnectingFirebase] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(() => pesvDriveService.isConfigured());
+  const [driveSyncError, setDriveSyncError] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [syncingDrive, setSyncingDrive] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
@@ -147,19 +156,26 @@ export const PESVModuleView: React.FC = () => {
     return names.length > 0 ? names : PESV_DEFAULT_AREAS;
   }, [areasList]);
 
+  const scopedFirestoreSede = useMemo(
+    () => (!isAdmin && lockedUserPesvSede ? lockedUserPesvSede : null),
+    [isAdmin, lockedUserPesvSede]
+  );
+
   const loadAll = useCallback(
     async (silent = false) => {
       if (!silent) setLoadingData(true);
       try {
-        const data = await pesvService.loadAllData();
+        const data = await pesvService.loadAllData(scopedFirestoreSede);
         setWorkers(data.workers);
         setVehicles(data.vehicles);
         setTickets(data.tickets);
         setDocs(data.docs);
         setAreasList(data.areas);
+        setRealtimeSynced(Boolean(data.cloudConnected || pesvService.isFirebaseAuthenticated()));
         setDriveConnected(
-          Boolean(data.driveConnected || pesvDriveService.isConfigured() || pesvDriveService.canAutoSync())
+          Boolean(data.driveConnected || (pesvDriveService.isConfigured() && !data.driveError))
         );
+        setDriveSyncError(data.driveError || null);
       } catch (err: any) {
         if (!silent) {
           showNotice('error', err?.message || 'Error al cargar datos de PESV.');
@@ -168,8 +184,24 @@ export const PESVModuleView: React.FC = () => {
         if (!silent) setLoadingData(false);
       }
     },
-    [showNotice]
+    [showNotice, scopedFirestoreSede]
   );
+
+  const handleConnectFirebaseCloud = async () => {
+    setConnectingFirebase(true);
+    try {
+      const fbUser = await signInToFirebaseWithGoogle(sgsstUser?.role, sgsstUser?.siteId);
+      setRealtimeSynced(Boolean(fbUser.emailVerified));
+      await loadAll(false);
+      showNotice('success', `Nube Firebase Firestore conectada (${fbUser.email || 'Google'}).`);
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        showNotice('error', err?.message || 'No fue posible conectar con Firebase.');
+      }
+    } finally {
+      setConnectingFirebase(false);
+    }
+  };
 
   const handleSyncDriveClick = async () => {
     if (!pesvDriveService.canAutoSync()) {
@@ -185,9 +217,12 @@ export const PESVModuleView: React.FC = () => {
           : Promise.resolve(null),
       ]);
       if (pesvRes.success) {
+        setDriveSyncError(null);
         await loadAll(true);
         showNotice('success', pesvRes.message);
       } else {
+        setDriveConnected(false);
+        setDriveSyncError(pesvRes.message);
         showNotice('error', pesvRes.message);
       }
     } finally {
@@ -195,11 +230,11 @@ export const PESVModuleView: React.FC = () => {
     }
   };
 
-  // Load immediately & subscribe to automatic Drive, SG-SST catalog & Realtime updates
+  // Load immediately & subscribe to automatic Drive, SG-SST catalog & Firebase Firestore updates
   useEffect(() => {
     loadAll();
     const onDriveCfg = () => {
-      setDriveConnected(pesvDriveService.canAutoSync() || pesvDriveService.isConfigured());
+      setDriveConnected(pesvDriveService.isConfigured());
       loadAll(true);
     };
     window.addEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
@@ -229,26 +264,31 @@ export const PESVModuleView: React.FC = () => {
       }
     }, 45000);
 
-    const channel = pesvSupabase
-      .channel('mg-live-updates')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_trabajadores' }, () => {
+    let unsubFirestore = () => {};
+    let snapshotDebounce: number | null = null;
+    const triggerSnapshotRefresh = () => {
+      if (snapshotDebounce !== null) window.clearTimeout(snapshotDebounce);
+      snapshotDebounce = window.setTimeout(() => {
         loadAll(true);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_vehiculos' }, () => {
-        loadAll(true);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_comparendos' }, () => {
-        loadAll(true);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_documentos' }, () => {
-        loadAll(true);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'mg_areas' }, () => {
-        loadAll(true);
-      })
-      .subscribe((status) => {
-        setRealtimeSynced(status === 'SUBSCRIBED');
-      });
+      }, 600);
+    };
+
+    const unsubAuth = auth
+      ? onAuthStateChanged(auth, (fbUser) => {
+          unsubFirestore();
+          unsubFirestore = () => {};
+          if (fbUser && fbUser.emailVerified) {
+            setRealtimeSynced(true);
+            ensureFirebaseUserDoc(fbUser, sgsstUser?.role, sgsstUser?.siteId).catch(() => {});
+            unsubFirestore = pesvService.subscribeToUpdates(
+              scopedFirestoreSede,
+              triggerSnapshotRefresh
+            );
+          } else {
+            setRealtimeSynced(false);
+          }
+        })
+      : () => {};
 
     return () => {
       window.removeEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
@@ -256,9 +296,11 @@ export const PESVModuleView: React.FC = () => {
       window.removeEventListener('mg-sst-data-change', onStorageUpdate);
       window.removeEventListener('focus', onFocusSync);
       window.clearInterval(intervalId);
-      pesvSupabase.removeChannel(channel);
+      if (snapshotDebounce !== null) window.clearTimeout(snapshotDebounce);
+      unsubFirestore();
+      unsubAuth();
     };
-  }, [loadAll]);
+  }, [loadAll, scopedFirestoreSede, sgsstUser?.role, sgsstUser?.siteId]);
 
   // Strict site filtering helper
   const sedeOk = useCallback(
@@ -580,6 +622,33 @@ export const PESVModuleView: React.FC = () => {
               <span>{driveConnected ? 'Drive Conectado' : 'Configurar Drive'}</span>
             </button>
 
+            {isFirebaseConfigured && (
+              <button
+                type="button"
+                onClick={handleConnectFirebaseCloud}
+                disabled={connectingFirebase}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors cursor-pointer border ${
+                  realtimeSynced
+                    ? 'bg-sky-500/25 hover:bg-sky-500/35 border-sky-300/40 text-sky-100'
+                    : 'bg-white/10 hover:bg-white/20 border-white/25 text-white'
+                }`}
+                title={
+                  realtimeSynced
+                    ? 'Conectado a Firebase Firestore en tiempo real'
+                    : 'Conectar con cuenta Google para sincronizar en Firebase Firestore'
+                }
+              >
+                <Cloud className={`w-3.5 h-3.5 ${realtimeSynced ? 'text-sky-300' : 'text-amber-300'}`} />
+                <span>
+                  {connectingFirebase
+                    ? 'Conectando...'
+                    : realtimeSynced
+                    ? 'Firebase Activo'
+                    : 'Conectar Firebase'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -621,6 +690,26 @@ export const PESVModuleView: React.FC = () => {
             ))}
         </div>
       </div>
+
+      {/* Drive Sync Diagnostic Banner */}
+      {driveSyncError && (
+        <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Sincronización PESV pendiente: </span>
+              <span>{driveSyncError}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDriveModalOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-[#0A2958] hover:bg-[#123e80] text-white text-[11px] font-bold shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            Configurar Drive / Ver Variables Vercel
+          </button>
+        </div>
+      )}
 
       {/* Notice Toast */}
       {notice && (
