@@ -23,11 +23,12 @@ import {
   Building2,
   FileSpreadsheet,
   Link2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { googleDriveService } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
-import { storageService } from '../../services/storageService';
 import { PesvDriveConnectionModal } from './PesvDriveConnectionModal';
 import {
   PESV_CHECKS,
@@ -47,11 +48,16 @@ import {
   downloadPesvTicketPDF,
   formatPesvDate,
   getExpectedInternalPrefix,
+  getPesvPublicBaseUrl,
   getPesvVehicleLabel,
+  getStoredPesvPublicBaseUrl,
+  isAiStudioDevHost,
   isNoPlateVehicleType,
   mapSgsstSiteToPesv,
   pesvService,
   pesvSupabase,
+  rebuildQrUrlWithBase,
+  setStoredPesvPublicBaseUrl,
 } from '../../services/pesvSupabaseService';
 
 type PesvTab =
@@ -199,9 +205,14 @@ export const PESVModuleView: React.FC = () => {
     window.addEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
     window.addEventListener('mg-sst-apps-script-updated', onDriveCfg);
 
-    const unsubscribeStorage = storageService.subscribe(() => {
+    let lastStorageSync = 0;
+    const onStorageUpdate = () => {
+      const now = Date.now();
+      if (now - lastStorageSync < 3000) return;
+      lastStorageSync = now;
       loadAll(true);
-    });
+    };
+    window.addEventListener('mg-sst-data-change', onStorageUpdate);
 
     let lastFocusSync = 0;
     const onFocusSync = () => {
@@ -242,9 +253,9 @@ export const PESVModuleView: React.FC = () => {
     return () => {
       window.removeEventListener('mg-sst-pesv-drive-updated', onDriveCfg);
       window.removeEventListener('mg-sst-apps-script-updated', onDriveCfg);
+      window.removeEventListener('mg-sst-data-change', onStorageUpdate);
       window.removeEventListener('focus', onFocusSync);
       window.clearInterval(intervalId);
-      unsubscribeStorage();
       pesvSupabase.removeChannel(channel);
     };
   }, [loadAll]);
@@ -400,6 +411,9 @@ export const PESVModuleView: React.FC = () => {
     dataUrl: string;
     url: string;
   } | null>(null);
+  const [qrBaseUrlInput, setQrBaseUrlInput] = useState('');
+  const [qrBaseUrlError, setQrBaseUrlError] = useState<string | null>(null);
+  const [qrUrlCopied, setQrUrlCopied] = useState(false);
   const [docViewer, setDocViewer] = useState<{
     title: string;
     url: string;
@@ -417,9 +431,55 @@ export const PESVModuleView: React.FC = () => {
   const openQrModal = async (title: string, subtitle: string, description: string, url: string) => {
     try {
       const dataUrl = await QRCode.toDataURL(url, { width: 240, margin: 2 });
+      setQrBaseUrlInput(getStoredPesvPublicBaseUrl() || getPesvPublicBaseUrl());
+      setQrBaseUrlError(null);
+      setQrUrlCopied(false);
       setQrModal({ title, subtitle, description, dataUrl, url });
     } catch {
       showNotice('error', 'No fue posible generar la imagen QR.');
+    }
+  };
+
+  const handleApplyQrBaseUrl = async () => {
+    if (!qrModal) return;
+    try {
+      setQrBaseUrlError(null);
+      const savedBase = setStoredPesvPublicBaseUrl(qrBaseUrlInput);
+      const effectiveBase = savedBase || getPesvPublicBaseUrl();
+      const updatedUrl = rebuildQrUrlWithBase(qrModal.url, effectiveBase);
+      const dataUrl = await QRCode.toDataURL(updatedUrl, { width: 240, margin: 2 });
+      setQrBaseUrlInput(effectiveBase);
+      setQrModal((prev) => (prev ? { ...prev, url: updatedUrl, dataUrl } : prev));
+      showNotice(
+        'success',
+        savedBase
+          ? 'URL pública guardada. Todos los códigos QR usarán ahora este enlace.'
+          : 'Se restableció la URL automática para los códigos QR.'
+      );
+    } catch (err: any) {
+      setQrBaseUrlError(err?.message || 'URL inválida.');
+    }
+  };
+
+  const handleResetQrBaseUrl = async () => {
+    if (!qrModal) return;
+    setQrBaseUrlError(null);
+    setStoredPesvPublicBaseUrl('');
+    const fallbackBase = getPesvPublicBaseUrl();
+    const updatedUrl = rebuildQrUrlWithBase(qrModal.url, fallbackBase);
+    const dataUrl = await QRCode.toDataURL(updatedUrl, { width: 240, margin: 2 });
+    setQrBaseUrlInput(fallbackBase);
+    setQrModal((prev) => (prev ? { ...prev, url: updatedUrl, dataUrl } : prev));
+  };
+
+  const handleCopyQrUrl = async () => {
+    if (!qrModal) return;
+    try {
+      await navigator.clipboard.writeText(qrModal.url);
+      setQrUrlCopied(true);
+      window.setTimeout(() => setQrUrlCopied(false), 2500);
+    } catch {
+      showNotice('error', 'No se pudo copiar el enlace al portapapeles.');
     }
   };
 
@@ -1123,7 +1183,7 @@ export const PESVModuleView: React.FC = () => {
                                   'Identificación QR del vehículo',
                                   `${getPesvVehicleLabel(v)} · ${v.tipo} · Sede ${v.sede}`,
                                   `${getWorkerName(v.trabajador_id)}. Al escanear, cualquier persona podrá consultar los datos autorizados y actualizados del vehículo sin iniciar sesión.`,
-                                  buildVehicleQrUrl(v.id)
+                                  buildVehicleQrUrl(v, w?.nombre)
                                 )
                               }
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-[#0A2958] cursor-pointer"
@@ -1764,8 +1824,8 @@ export const PESVModuleView: React.FC = () => {
       {/* QR Code Modal */}
       {qrModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="bg-[#0A2958] text-white px-5 py-4 flex items-center justify-between border-b-2 border-[#E60000] no-print">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="bg-[#0A2958] text-white px-5 py-4 flex items-center justify-between border-b-2 border-[#E60000] no-print shrink-0">
               <h3 className="text-sm font-black">{qrModal.title}</h3>
               <button
                 type="button"
@@ -1775,7 +1835,7 @@ export const PESVModuleView: React.FC = () => {
                 ✕
               </button>
             </div>
-            <div className="p-6 text-center space-y-3">
+            <div className="p-6 text-center space-y-3 overflow-y-auto">
               <img
                 src={qrModal.dataUrl}
                 alt={qrModal.title}
@@ -1783,8 +1843,94 @@ export const PESVModuleView: React.FC = () => {
               />
               <div className="text-sm font-black text-[#0A2958]">{qrModal.subtitle}</div>
               <p className="text-xs text-slate-600 leading-relaxed">{qrModal.description}</p>
+
+              {/* Public QR Domain Configuration (hidden when printing sticker) */}
+              <div className="no-print text-left pt-2 space-y-2.5 border-t border-slate-200">
+                {isAiStudioDevHost() && !getStoredPesvPublicBaseUrl() && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-900 leading-relaxed">
+                    <div className="font-bold flex items-center gap-1.5 text-amber-800 mb-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Acceso desde celular (Evitar Error 403)</span>
+                    </div>
+                    El enlace de edición (<code className="font-mono">ais-dev</code>) es privado y
+                    da <strong>Error 403</strong> en celulares. El QR se redirigió automáticamente al
+                    enlace público (<code className="font-mono">ais-pre</code>). Si ya publicaste la
+                    app en <strong>Vercel</strong> u otro dominio público, pégalo abajo para que
+                    cualquier celular pueda escanearlo sin iniciar sesión.
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    URL pública de la app para códigos QR (Vercel o App compartida)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-1.5">
+                    <input
+                      type="url"
+                      value={qrBaseUrlInput}
+                      onChange={(e) => {
+                        setQrBaseUrlInput(e.target.value);
+                        if (qrBaseUrlError) setQrBaseUrlError(null);
+                      }}
+                      placeholder="https://tu-app.vercel.app"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                    />
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleApplyQrBaseUrl}
+                        className="px-3 py-1.5 rounded-lg bg-[#0A2958] hover:bg-[#123e80] text-white text-[11px] font-bold cursor-pointer shrink-0"
+                      >
+                        Aplicar
+                      </button>
+                      {getStoredPesvPublicBaseUrl() && (
+                        <button
+                          type="button"
+                          onClick={handleResetQrBaseUrl}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer shrink-0"
+                        >
+                          Restablecer
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {qrBaseUrlError && (
+                    <p className="text-[11px] text-red-600 font-semibold mt-1">{qrBaseUrlError}</p>
+                  )}
+                </div>
+
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 flex items-center justify-between gap-2">
+                  <a
+                    href={qrModal.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-mono text-[#0A2958] hover:underline truncate flex items-center gap-1"
+                    title={qrModal.url}
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{qrModal.url}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyQrUrl}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer shrink-0"
+                  >
+                    {qrUrlCopied ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span className="text-emerald-700">Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 no-print">
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 no-print shrink-0">
               <a
                 href={qrModal.dataUrl}
                 download={`QR_${qrModal.subtitle.replace(/[^a-zA-Z0-9_-]+/g, '_')}.png`}

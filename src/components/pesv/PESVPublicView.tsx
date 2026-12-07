@@ -5,6 +5,7 @@ import {
   PESV_CHECKS,
   PesvPublicSearchResult,
   PesvPublicVehicleData,
+  decodeVehicleQrPayload,
   formatPesvDate,
   isNoPlateVehicleType,
   pesvService,
@@ -45,18 +46,14 @@ export const PESVPublicView: React.FC<PESVPublicViewProps> = ({
   const [ticketStatus, setTicketStatus] = useState<string | null>(null);
   const [submittedConsecutivo, setSubmittedConsecutivo] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!vehicleId) {
-      setVehicle(null);
-      return;
-    }
-    let cancelled = false;
-    setLoadingVehicle(true);
-    setVehicleError(null);
-    pesvService
-      .getPublicVehicle(vehicleId)
-      .then((data) => {
-        if (cancelled) return;
+  const fetchVehicle = React.useCallback(
+    async (targetId: string) => {
+      setLoadingVehicle(true);
+      setVehicleError(null);
+      const params = new URLSearchParams(window.location.search);
+      const fallback = decodeVehicleQrPayload(params.get('d'), targetId);
+      try {
+        const data = await pesvService.getPublicVehicle(targetId, fallback);
         if (!data) {
           setVehicleError(
             'No fue posible consultar este vehículo. Verifica el QR o comunícate con MG.'
@@ -64,22 +61,28 @@ export const PESVPublicView: React.FC<PESVPublicViewProps> = ({
         } else {
           setVehicle(data);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
+      } catch {
+        if (fallback) {
+          setVehicle(fallback);
+        } else {
           setVehicleError(
             'No fue posible consultar este vehículo. Verifica el QR o comunícate con MG.'
           );
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingVehicle(false);
-      });
+      } finally {
+        setLoadingVehicle(false);
+      }
+    },
+    []
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [vehicleId]);
+  useEffect(() => {
+    if (!vehicleId) {
+      setVehicle(null);
+      return;
+    }
+    fetchVehicle(vehicleId);
+  }, [vehicleId, fetchVehicle]);
 
   const handlePublicSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,15 +123,18 @@ export const PESVPublicView: React.FC<PESVPublicViewProps> = ({
     setSubmitting(true);
     setTicketStatus(null);
     try {
-      const consecutivo = await pesvService.submitPublicTicket({
-        p_vehiculo_id: vehicleId,
-        p_fecha: fecha,
-        p_hora: hora,
-        p_lugar: lugar.trim(),
-        p_observaciones: observaciones.trim(),
-        p_respuestas: responses,
-        p_hallazgos: findings,
-      });
+      const consecutivo = await pesvService.submitPublicTicket(
+        {
+          p_vehiculo_id: vehicleId,
+          p_fecha: fecha,
+          p_hora: hora,
+          p_lugar: lugar.trim(),
+          p_observaciones: observaciones.trim(),
+          p_respuestas: responses,
+          p_hallazgos: findings,
+        },
+        vehicle
+      );
       setSubmittedConsecutivo(consecutivo);
     } catch (err: any) {
       setTicketStatus(`No fue posible registrar: ${err.message || 'Error inesperado'}`);
@@ -171,9 +177,20 @@ export const PESVPublicView: React.FC<PESVPublicViewProps> = ({
                   Consultando información actual del vehículo...
                 </div>
               ) : vehicleError || !vehicle ? (
-                <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{vehicleError || 'Vehículo no encontrado.'}</span>
+                <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{vehicleError || 'Vehículo no encontrado.'}</span>
+                  </div>
+                  {vehicleId && (
+                    <button
+                      type="button"
+                      onClick={() => fetchVehicle(vehicleId)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 font-bold hover:bg-red-100 cursor-pointer"
+                    >
+                      Reintentar consulta
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">

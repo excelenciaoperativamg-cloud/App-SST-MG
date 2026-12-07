@@ -226,16 +226,165 @@ export function getExpectedInternalPrefix(tipo: string): string {
   return 'MG-PE-';
 }
 
+const PESV_PUBLIC_BASE_URL_KEY = 'mg_sst_pesv_public_base_url';
+
+function normalizePublicBaseUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isAiStudioDevHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /^ais-dev-/i.test(window.location.hostname);
+}
+
+export function getStoredPesvPublicBaseUrl(): string {
+  try {
+    const saved = localStorage.getItem(PESV_PUBLIC_BASE_URL_KEY) || '';
+    const normalizedSaved = normalizePublicBaseUrl(saved);
+    if (normalizedSaved) return normalizedSaved;
+  } catch {
+    // ignore storage access issues
+  }
+  const envUrl =
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_PUBLIC_APP_URL || '';
+  return normalizePublicBaseUrl(envUrl);
+}
+
+export function setStoredPesvPublicBaseUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    try {
+      localStorage.removeItem(PESV_PUBLIC_BASE_URL_KEY);
+    } catch {
+      // ignore
+    }
+    return '';
+  }
+  const normalized = normalizePublicBaseUrl(trimmed);
+  if (!normalized) {
+    throw new Error('Ingresa una URL válida (por ejemplo: https://tu-app.vercel.app).');
+  }
+  try {
+    localStorage.setItem(PESV_PUBLIC_BASE_URL_KEY, normalized);
+  } catch {
+    // ignore
+  }
+  return normalized;
+}
+
 export function getPesvPublicBaseUrl(): string {
+  const stored = getStoredPesvPublicBaseUrl();
+  if (stored) return stored;
+
   const url = new URL(window.location.href);
   url.search = '';
   url.hash = '';
+  if (/^ais-dev-/i.test(url.hostname)) {
+    url.hostname = url.hostname.replace(/^ais-dev-/i, 'ais-pre-');
+  }
   return url.toString();
 }
 
-export function buildVehicleQrUrl(vehicleId: string): string {
+export function rebuildQrUrlWithBase(currentQrUrl: string, newBaseUrl: string): string {
+  const source = new URL(currentQrUrl);
+  const target = new URL(newBaseUrl);
+  target.search = '';
+  target.hash = '';
+  source.searchParams.forEach((value, key) => {
+    target.searchParams.set(key, value);
+  });
+  return target.toString();
+}
+
+function encodeQrData(obj: Record<string, string>): string {
+  try {
+    const json = JSON.stringify(obj);
+    const bytes = new TextEncoder().encode(json);
+    let bin = '';
+    bytes.forEach((b) => {
+      bin += String.fromCharCode(b);
+    });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  } catch {
+    return '';
+  }
+}
+
+export function decodeVehicleQrPayload(
+  encoded: string | null | undefined,
+  vehicleId: string
+): PesvPublicVehicleData | null {
+  if (!encoded) return null;
+  try {
+    let b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as {
+      t?: string;
+      i?: string;
+      r?: string;
+      a?: string;
+      s?: string;
+      so?: string;
+      te?: string;
+    };
+    if (!parsed || (!parsed.i && !parsed.t)) return null;
+    return {
+      id: vehicleId,
+      tipo: parsed.t || 'Vehículo',
+      identificacion: parsed.i || vehicleId,
+      responsable: parsed.r || undefined,
+      area: parsed.a || undefined,
+      sede: parsed.s || undefined,
+      soat_vencimiento: parsed.so || null,
+      tecnomecanica_vencimiento: parsed.te || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildVehicleQrUrl(
+  vehicleOrId: string | PesvVehicle,
+  workerName?: string
+): string {
   const url = new URL(getPesvPublicBaseUrl());
+  const vehicleId = typeof vehicleOrId === 'string' ? vehicleOrId : vehicleOrId.id;
   url.searchParams.set('vehiculo', vehicleId);
+
+  if (typeof vehicleOrId !== 'string') {
+    const packed = encodeQrData({
+      t: vehicleOrId.tipo || '',
+      i: getPesvVehicleLabel(vehicleOrId),
+      r: workerName || '',
+      a: vehicleOrId.area || '',
+      s: vehicleOrId.sede || '',
+      so: vehicleOrId.soat_vencimiento ? String(vehicleOrId.soat_vencimiento).slice(0, 10) : '',
+      te: vehicleOrId.tecnomecanica_vencimiento
+        ? String(vehicleOrId.tecnomecanica_vencimiento).slice(0, 10)
+        : '',
+    });
+    if (packed) {
+      url.searchParams.set('d', packed);
+    }
+  }
+
   return url.toString();
 }
 
@@ -563,12 +712,25 @@ export const pesvService = {
         sstAreas,
         disabledNames
       );
+      const mergedWorkers = mergeById((w.data || []) as PesvWorker[], baseWorkers);
+      const mergedVehicles = mergeById((v.data || []) as PesvVehicle[], baseVehicles);
+      const mergedTickets = mergeById((t.data || []) as PesvTicket[], baseTickets);
+      const mergedDocs = mergeById((d.data || []) as PesvDocument[], baseDocs);
+
+      writeLocalPesvStore({
+        workers: mergedWorkers,
+        vehicles: mergedVehicles,
+        tickets: mergedTickets,
+        docs: mergedDocs,
+        areas: mergedAreas,
+        disabledAreaNames: disabledNames,
+      });
 
       return {
-        workers: mergeById((w.data || []) as PesvWorker[], baseWorkers),
-        vehicles: mergeById((v.data || []) as PesvVehicle[], baseVehicles),
-        tickets: mergeById((t.data || []) as PesvTicket[], baseTickets),
-        docs: mergeById((d.data || []) as PesvDocument[], baseDocs),
+        workers: mergedWorkers,
+        vehicles: mergedVehicles,
+        tickets: mergedTickets,
+        docs: mergedDocs,
         areas: mergedAreas,
         cloudConnected: true,
         driveConnected,
@@ -642,7 +804,7 @@ export const pesvService = {
     }
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       await pesvDriveService.pushAction('togglePesvWorkerState', {
         workerId: worker.id,
         nextState,
@@ -672,7 +834,7 @@ export const pesvService = {
     store.workers = store.workers.filter((w) => w.id !== workerId);
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       await pesvDriveService.pushAction('deletePesvWorker', { workerId });
     }
 
@@ -744,12 +906,12 @@ export const pesvService = {
     }
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       const owner = store.workers.find((w) => w.id === savedVehicle.trabajador_id);
       await pesvDriveService.pushAction('savePesvVehicle', {
         vehicle: savedVehicle,
         workerName: owner?.nombre || '',
-        qrUrl: buildVehicleQrUrl(savedVehicle.id),
+        qrUrl: buildVehicleQrUrl(savedVehicle, owner?.nombre),
       });
     }
 
@@ -774,7 +936,7 @@ export const pesvService = {
     store.tickets.unshift(saved);
     writeLocalPesvStore(store);
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       const owner = store.workers.find((w) => w.id === saved.trabajador_id);
       const veh = store.vehicles.find((v) => v.id === saved.vehiculo_id);
       await pesvDriveService.pushAction('savePesvTicket', {
@@ -828,7 +990,7 @@ export const pesvService = {
       created_at: new Date().toISOString(),
     };
 
-    if (pesvDriveService.isConfigured()) {
+    if (pesvDriveService.canAutoSync()) {
       const owner = store.workers.find((w) => w.id === vehicle.trabajador_id);
       const d = daysUntilPesvDate(payload.fecha_vencimiento);
       const statusLabel =
@@ -1007,30 +1169,91 @@ export const pesvService = {
     }
   },
 
-  // Public QR RPCs (no auth required, with local fallback for browser-saved vehicles)
-  async getPublicVehicle(vehicleId: string): Promise<PesvPublicVehicleData | null> {
+  // Public QR RPCs (Supabase + Google Drive + Local cache + QR fallback)
+  async getPublicVehicle(
+    vehicleId: string,
+    fallbackData?: PesvPublicVehicleData | null
+  ): Promise<PesvPublicVehicleData | null> {
+    const cleanId = String(vehicleId || '').trim();
+    const upperId = cleanId.toUpperCase();
+    const findVehicleIn = (vehicles: PesvVehicle[]) =>
+      vehicles.find(
+        (x) =>
+          x.id === cleanId ||
+          (x.placa && x.placa.trim().toUpperCase() === upperId) ||
+          (x.codigo_interno && x.codigo_interno.trim().toUpperCase() === upperId)
+      );
+
+    // 1. Live Supabase RPC
     try {
       const { data, error } = await pesvSupabase.rpc('mg_consultar_vehiculo_publico', {
-        p_id: vehicleId,
+        p_id: cleanId,
       });
-      if (!error && data) return data as PesvPublicVehicleData;
+      if (!error && data && (data as PesvPublicVehicleData).identificacion) {
+        return data as PesvPublicVehicleData;
+      }
     } catch {
-      // fall through to local lookup
+      // fall through to Google Drive / local lookup
     }
+
+    // 2. Live Google Drive lookup (works across phones & browsers when Apps Script URL is set)
+    if (pesvDriveService.canAutoSync()) {
+      const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
+      if (driveRes?.success && driveRes.data) {
+        const local = readLocalPesvStore();
+        const mergedWorkers = mergeById(driveRes.data.workers, local.workers);
+        const mergedVehicles = mergeById(driveRes.data.vehicles, local.vehicles);
+        writeLocalPesvStore({
+          ...local,
+          workers: mergedWorkers,
+          vehicles: mergedVehicles,
+          tickets: mergeById(driveRes.data.tickets, local.tickets),
+          docs: mergeById(driveRes.data.docs, local.docs),
+        });
+        const dv = findVehicleIn(mergedVehicles);
+        if (dv) {
+          const dw = mergedWorkers.find(
+            (w) => w.id === dv.trabajador_id || (dv.cedula_responsable && w.cedula === dv.cedula_responsable)
+          );
+          return {
+            id: dv.id,
+            tipo: dv.tipo,
+            identificacion: getPesvVehicleLabel(dv),
+            responsable: dw?.nombre || fallbackData?.responsable,
+            area: dv.area,
+            sede: dv.sede,
+            soat_vencimiento: dv.soat_vencimiento,
+            tecnomecanica_vencimiento: dv.tecnomecanica_vencimiento,
+          };
+        }
+      }
+    }
+
+    // 3. Browser local store lookup
     const store = readLocalPesvStore();
-    const v = store.vehicles.find((x) => x.id === vehicleId);
-    if (!v) return null;
-    const w = store.workers.find((x) => x.id === v.trabajador_id);
-    return {
-      id: v.id,
-      tipo: v.tipo,
-      identificacion: getPesvVehicleLabel(v),
-      responsable: w?.nombre,
-      area: v.area,
-      sede: v.sede,
-      soat_vencimiento: v.soat_vencimiento,
-      tecnomecanica_vencimiento: v.tecnomecanica_vencimiento,
-    };
+    const v = findVehicleIn(store.vehicles);
+    if (v) {
+      const w = store.workers.find(
+        (x) => x.id === v.trabajador_id || (v.cedula_responsable && x.cedula === v.cedula_responsable)
+      );
+      return {
+        id: v.id,
+        tipo: v.tipo,
+        identificacion: getPesvVehicleLabel(v),
+        responsable: w?.nombre || fallbackData?.responsable,
+        area: v.area,
+        sede: v.sede,
+        soat_vencimiento: v.soat_vencimiento,
+        tecnomecanica_vencimiento: v.tecnomecanica_vencimiento,
+      };
+    }
+
+    // 4. Compact QR payload fallback (guarantees visibility even offline / cross-device before env Drive)
+    if (fallbackData) {
+      return fallbackData;
+    }
+
+    return null;
   },
 
   async searchPublicVehicles(query: string): Promise<PesvPublicSearchResult[]> {
@@ -1043,7 +1266,21 @@ export const pesvService = {
         remoteResults = data as PesvPublicSearchResult[];
       }
     } catch {
-      // ignore and merge local
+      // ignore and merge Drive/local
+    }
+
+    if (pesvDriveService.canAutoSync()) {
+      const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
+      if (driveRes?.success && driveRes.data) {
+        const local = readLocalPesvStore();
+        writeLocalPesvStore({
+          ...local,
+          workers: mergeById(driveRes.data.workers, local.workers),
+          vehicles: mergeById(driveRes.data.vehicles, local.vehicles),
+          tickets: mergeById(driveRes.data.tickets, local.tickets),
+          docs: mergeById(driveRes.data.docs, local.docs),
+        });
+      }
     }
 
     const store = readLocalPesvStore();
@@ -1071,34 +1308,52 @@ export const pesvService = {
     return combined;
   },
 
-  async submitPublicTicket(payload: {
-    p_vehiculo_id: string;
-    p_fecha: string;
-    p_hora: string;
-    p_lugar: string;
-    p_observaciones: string;
-    p_respuestas: Record<string, string>;
-    p_hallazgos: string[];
-  }): Promise<string> {
+  async submitPublicTicket(
+    payload: {
+      p_vehiculo_id: string;
+      p_fecha: string;
+      p_hora: string;
+      p_lugar: string;
+      p_observaciones: string;
+      p_respuestas: Record<string, string>;
+      p_hallazgos: string[];
+    },
+    fallbackVehicle?: PesvPublicVehicleData | null
+  ): Promise<string> {
     try {
       const { data, error } = await pesvSupabase.rpc('mg_registrar_comparendo_publico', payload);
       if (!error && data) return String(data);
     } catch {
-      // fall through if local-only vehicle
+      // fall through to Drive / local
+    }
+
+    if (pesvDriveService.canAutoSync()) {
+      const driveRes = await pesvDriveService.tryAutoSyncFromDrive().catch(() => null);
+      if (driveRes?.success && driveRes.data) {
+        const local = readLocalPesvStore();
+        writeLocalPesvStore({
+          ...local,
+          workers: mergeById(driveRes.data.workers, local.workers),
+          vehicles: mergeById(driveRes.data.vehicles, local.vehicles),
+          tickets: mergeById(driveRes.data.tickets, local.tickets),
+          docs: mergeById(driveRes.data.docs, local.docs),
+        });
+      }
     }
 
     const store = readLocalPesvStore();
     const v = store.vehicles.find((x) => x.id === payload.p_vehiculo_id);
-    if (!v) {
+    if (!v && !fallbackVehicle) {
       throw new Error('No se encontró el vehículo.');
     }
+
     const consecutivo = `MG-PUB-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`;
-    store.tickets.unshift({
+    const newTicket: PesvTicket = {
       id: crypto.randomUUID(),
       consecutivo,
-      trabajador_id: v.trabajador_id,
-      vehiculo_id: v.id,
-      sede: v.sede,
+      trabajador_id: v?.trabajador_id || '',
+      vehiculo_id: v?.id || payload.p_vehiculo_id,
+      sede: v?.sede || fallbackVehicle?.sede || 'MG',
       fecha: payload.p_fecha,
       hora: payload.p_hora,
       lugar: payload.p_lugar,
@@ -1107,8 +1362,21 @@ export const pesvService = {
       hallazgos: payload.p_hallazgos,
       estado_seguimiento: 'Pendiente',
       created_at: new Date().toISOString(),
-    });
+    };
+    store.tickets.unshift(newTicket);
     writeLocalPesvStore(store);
+
+    if (pesvDriveService.canAutoSync()) {
+      const owner = v ? store.workers.find((w) => w.id === v.trabajador_id) : undefined;
+      await pesvDriveService.pushAction('savePesvTicket', {
+        ticket: newTicket,
+        workerCedula: owner?.cedula || v?.cedula_responsable || '',
+        workerName: owner?.nombre || fallbackVehicle?.responsable || '',
+        vehicleLabel: v ? getPesvVehicleLabel(v) : fallbackVehicle?.identificacion || '',
+        vehicleType: v?.tipo || fallbackVehicle?.tipo || '',
+      });
+    }
+
     return consecutivo;
   },
 };
