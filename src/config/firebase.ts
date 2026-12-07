@@ -35,18 +35,28 @@ const envMessagingSenderId = cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SE
 const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
 const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
 
+const defaultDbId =
+  (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || '';
+
 const hasProvisionedAppletConfig = Boolean(
-  defaultFirebaseConfig.apiKey &&
-    defaultFirebaseConfig.projectId &&
-    (defaultFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId
+  defaultFirebaseConfig.apiKey && defaultFirebaseConfig.projectId && defaultDbId
 );
 
 // Only override the provisioned firebase-applet-config.json when an explicit
-// external Firestore database override (VITE_FIREBASE_DATABASE_ID) is provided
-// or when no applet config is present. Never mix projectId/apiKey from one
-// project with firestoreDatabaseId from another.
+// external Firestore database override (VITE_FIREBASE_DATABASE_ID) for a valid
+// custom project is provided, or when no applet config is present.
+// Never mix projectId/apiKey from one project with the AI Studio databaseId.
+const isMismatchedAiStudioDb = Boolean(
+  hasProvisionedAppletConfig &&
+    envDatabaseId &&
+    envDatabaseId === defaultDbId &&
+    envProjectId &&
+    envProjectId !== defaultFirebaseConfig.projectId
+);
+
 const useEnvOverride = Boolean(
-  !hasProvisionedAppletConfig || (envDatabaseId && envApiKey && envProjectId)
+  !hasProvisionedAppletConfig ||
+    (!isMismatchedAiStudioDb && envDatabaseId && envApiKey && envProjectId)
 );
 
 export const firebaseConfig = useEnvOverride
@@ -214,9 +224,26 @@ export async function signInToFirebaseWithGoogle(
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  await ensureFirebaseUserDoc(cred.user, preferredRole, preferredSiteId);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    await ensureFirebaseUserDoc(cred.user, preferredRole, preferredSiteId);
+    return cred.user;
+  } catch (err: any) {
+    const code = err?.code || '';
+    const projectId = firebaseConfig.projectId || 'tu proyecto Firebase';
+    if (code === 'auth/configuration-not-found') {
+      throw new Error(
+        `Firebase Authentication no está habilitado en el proyecto "${projectId}". Activa Authentication -> Sign-in method -> Google en Firebase Console (o elimina las variables VITE_FIREBASE_* antiguas en Vercel para usar la configuración ya aprovisionada).`
+      );
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
+      throw new Error(
+        `El dominio "${host}" no está autorizado en Firebase Console -> Authentication -> Settings -> Authorized domains del proyecto "${projectId}".`
+      );
+    }
+    throw err;
+  }
 }
 
 export { app, auth, db, storage };

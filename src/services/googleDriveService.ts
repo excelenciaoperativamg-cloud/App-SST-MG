@@ -187,6 +187,21 @@ export const googleDriveService = {
         (error as any).code = 'auth/cancelled-popup-request';
         throw error;
       }
+      if (err.code === 'auth/configuration-not-found') {
+        const error = new Error(
+          'Firebase Authentication (Google Sign-In) no está habilitado en el proyecto Firebase configurado. Actívalo en Firebase Console -> Authentication -> Sign-in method -> Google o quita las variables VITE_FIREBASE_* antiguas en Vercel.'
+        );
+        (error as any).code = 'auth/configuration-not-found';
+        throw error;
+      }
+      if (err.code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
+        const error = new Error(
+          `El dominio "${host}" no está autorizado en Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
+        (error as any).code = 'auth/unauthorized-domain';
+        throw error;
+      }
       console.warn('Google Auth notice:', err?.message || err);
       throw err;
     } finally {
