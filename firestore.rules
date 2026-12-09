@@ -26,7 +26,20 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAnonymousSession() {
+      return isSignedIn() &&
+        ('firebase' in request.auth.token) &&
+        ('sign_in_provider' in request.auth.token.firebase) &&
+        request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function isValidPesvSede(sedeCode) {
+      return sedeCode is string && sedeCode.size() > 0 && sedeCode.size() <= 16;
     }
 
     function hasUserDoc() {
@@ -38,7 +51,9 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'excelenciaoperativamg@gmail.com';
+      return isVerifiedUser() &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email == 'excelenciaoperativamg@gmail.com';
     }
 
     function isAdmin() {
@@ -76,13 +91,17 @@ service cloud.firestore {
     }
 
     function canReadPesvSede(sedeCode) {
-      return isAdmin() || isSSTLead() || (
+      return (isAnonymousSession() && isValidPesvSede(sedeCode)) ||
+        isAdmin() ||
+        isSSTLead() || (
         isActiveUser() && matchesUserSede(sedeCode)
       );
     }
 
     function canWritePesvSede(sedeCode) {
-      return isAdmin() || isSSTLead() || (
+      return (isAnonymousSession() && isValidPesvSede(sedeCode)) ||
+        isAdmin() ||
+        isSSTLead() || (
         isActiveUser() &&
         getUserData().role == 'site_lead' &&
         matchesUserSede(sedeCode)
@@ -319,14 +338,17 @@ service cloud.firestore {
 
     match /pesv_trabajadores/{workerId} {
       allow get: if isValidId(workerId) && canReadPesvSede(existing().sede);
-      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+        isAdmin() ||
+        isSSTLead() ||
+        (isActiveUser() && matchesUserSede(existing().sede));
       allow create: if isValidId(workerId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvWorker(incoming(), workerId) &&
         incoming().ownerUid == request.auth.uid &&
         canWritePesvSede(incoming().sede);
       allow update: if isValidId(workerId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvWorker(incoming(), workerId) &&
         incoming().ownerUid == existing().ownerUid &&
         (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
@@ -336,19 +358,25 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'cedula', 'area', 'sede', 'tipo_usuario', 'estado', 'updated_at'])
         );
-      allow delete: if isValidId(workerId) && isAdmin();
+      allow delete: if isValidId(workerId) && (
+        isAdmin() ||
+        (isAnonymousSession() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     match /pesv_vehiculos/{vehicleId} {
       allow get: if isValidId(vehicleId) && canReadPesvSede(existing().sede);
-      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+        isAdmin() ||
+        isSSTLead() ||
+        (isActiveUser() && matchesUserSede(existing().sede));
       allow create: if isValidId(vehicleId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvVehicle(incoming(), vehicleId) &&
         incoming().ownerUid == request.auth.uid &&
         canWritePesvSede(incoming().sede);
       allow update: if isValidId(vehicleId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvVehicle(incoming(), vehicleId) &&
         incoming().ownerUid == existing().ownerUid &&
         (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
@@ -362,19 +390,25 @@ service cloud.firestore {
             'soat_vencimiento', 'tecnomecanica_vencimiento', 'licencia_vencimiento', 'updated_at'
           ])
         );
-      allow delete: if isValidId(vehicleId) && isAdmin();
+      allow delete: if isValidId(vehicleId) && (
+        isAdmin() ||
+        (isAnonymousSession() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     match /pesv_comparendos/{ticketId} {
       allow get: if isValidId(ticketId) && canReadPesvSede(existing().sede);
-      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+        isAdmin() ||
+        isSSTLead() ||
+        (isActiveUser() && matchesUserSede(existing().sede));
       allow create: if isValidId(ticketId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvTicket(incoming(), ticketId) &&
         incoming().ownerUid == request.auth.uid &&
         canWritePesvSede(incoming().sede);
       allow update: if isValidId(ticketId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvTicket(incoming(), ticketId) &&
         incoming().ownerUid == existing().ownerUid &&
         (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
@@ -387,35 +421,44 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['estado_seguimiento', 'observaciones', 'updated_at'])
           )
         );
-      allow delete: if isValidId(ticketId) && isAdmin();
+      allow delete: if isValidId(ticketId) && (
+        isAdmin() ||
+        (isAnonymousSession() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     match /pesv_documentos/{docId} {
       allow get: if isValidId(docId) && canReadPesvSede(existing().sede);
-      allow list: if isAdmin() || isSSTLead() || (isActiveUser() && matchesUserSede(existing().sede));
+      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+        isAdmin() ||
+        isSSTLead() ||
+        (isActiveUser() && matchesUserSede(existing().sede));
       allow create: if isValidId(docId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvDocument(incoming(), docId) &&
         incoming().ownerUid == request.auth.uid &&
         canWritePesvSede(incoming().sede);
       allow update: if isValidId(docId) && isAdmin() && isValidPesvDocument(incoming(), docId);
-      allow delete: if isValidId(docId) && isAdmin();
+      allow delete: if isValidId(docId) && (
+        isAdmin() ||
+        (isAnonymousSession() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     match /pesv_areas/{areaId} {
-      allow get: if isValidId(areaId) && isActiveUser();
-      allow list: if isActiveUser() && existing().activo is bool;
+      allow get: if isValidId(areaId) && (isActiveUser() || isAnonymousSession());
+      allow list: if (isActiveUser() || isAnonymousSession()) && existing().activo is bool;
       allow create: if isValidId(areaId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvArea(incoming(), areaId) &&
         incoming().ownerUid == request.auth.uid &&
-        (isAdmin() || isSSTLead());
+        (isAdmin() || isSSTLead() || isAnonymousSession());
       allow update: if isValidId(areaId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvArea(incoming(), areaId) &&
         incoming().ownerUid == existing().ownerUid &&
         (!('created_at' in existing()) || incoming().created_at == existing().created_at) &&
-        (isAdmin() || isSSTLead()) &&
+        (isAdmin() || isSSTLead() || isAnonymousSession()) &&
         (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'activo', 'updated_at'])
@@ -426,14 +469,14 @@ service cloud.firestore {
     // Non-PII public badge card for single-doc QR lookups by ID (no cedula, no email, no tarjeta_propiedad)
     match /pesv_public_vehicles/{vehicleId} {
       allow get: if isValidId(vehicleId);
-      allow list: if isActiveUser() && existing().sede is string;
+      allow list: if (isActiveUser() || isAnonymousSession()) && isValidPesvSede(existing().sede);
       allow create: if isValidId(vehicleId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvPublicVehicle(incoming(), vehicleId) &&
         incoming().ownerUid == request.auth.uid &&
         canWritePesvSede(incoming().sede);
       allow update: if isValidId(vehicleId) &&
-        isVerifiedUser() &&
+        (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvPublicVehicle(incoming(), vehicleId) &&
         incoming().ownerUid == existing().ownerUid &&
         canWritePesvSede(existing().sede) &&

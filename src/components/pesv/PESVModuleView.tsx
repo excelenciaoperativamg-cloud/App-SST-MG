@@ -29,9 +29,9 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { useAuth } from '../../context/AuthContext';
 import {
   auth,
+  ensureAnonymousFirebaseSession,
   ensureFirebaseUserDoc,
   isFirebaseConfigured,
-  signInToFirebaseWithGoogle,
 } from '../../config/firebase';
 import { googleDriveService } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
@@ -185,14 +185,12 @@ export const PESVModuleView: React.FC = () => {
   const handleConnectFirebaseCloud = async () => {
     setConnectingFirebase(true);
     try {
-      const fbUser = await signInToFirebaseWithGoogle(sgsstUser?.role, sgsstUser?.siteId);
-      setRealtimeSynced(Boolean(fbUser.emailVerified));
+      const fbUser = await ensureAnonymousFirebaseSession();
+      setRealtimeSynced(Boolean(fbUser.uid));
       await loadAll(false);
-      showNotice('success', `Nube Firebase Firestore conectada (${fbUser.email || 'Google'}).`);
+      showNotice('success', 'Nube Firebase Firestore conectada automáticamente.');
     } catch (err: any) {
-      if (err?.code !== 'auth/popup-closed-by-user') {
-        showNotice('error', err?.message || 'No fue posible conectar con Firebase.');
-      }
+      showNotice('error', err?.message || 'No fue posible conectar con Firebase.');
     } finally {
       setConnectingFirebase(false);
     }
@@ -261,6 +259,7 @@ export const PESVModuleView: React.FC = () => {
 
     let unsubFirestore = () => {};
     let snapshotDebounce: number | null = null;
+    let triedSilentAuth = false;
     const triggerSnapshotRefresh = () => {
       if (snapshotDebounce !== null) window.clearTimeout(snapshotDebounce);
       snapshotDebounce = window.setTimeout(() => {
@@ -272,15 +271,22 @@ export const PESVModuleView: React.FC = () => {
       ? onAuthStateChanged(auth, (fbUser) => {
           unsubFirestore();
           unsubFirestore = () => {};
-          if (fbUser && fbUser.emailVerified) {
+          if (fbUser) {
             setRealtimeSynced(true);
-            ensureFirebaseUserDoc(fbUser, sgsstUser?.role, sgsstUser?.siteId).catch(() => {});
+            if (fbUser.emailVerified) {
+              ensureFirebaseUserDoc(fbUser, sgsstUser?.role, sgsstUser?.siteId).catch(() => {});
+            }
             unsubFirestore = pesvService.subscribeToUpdates(
               scopedFirestoreSede,
               triggerSnapshotRefresh
             );
+            loadAll(true);
           } else {
             setRealtimeSynced(false);
+            if (!triedSilentAuth) {
+              triedSilentAuth = true;
+              ensureAnonymousFirebaseSession().catch(() => {});
+            }
           }
         })
       : () => {};
@@ -586,7 +592,7 @@ export const PESVModuleView: React.FC = () => {
                 title={
                   realtimeSynced
                     ? 'Conectado a Firebase Firestore en tiempo real'
-                    : 'Conectar con cuenta Google para sincronizar en Firebase Firestore'
+                    : 'Conectar automáticamente a Firebase Firestore sin pedir correo'
                 }
               >
                 <Cloud className={`w-3.5 h-3.5 ${realtimeSynced ? 'text-sky-300' : 'text-amber-300'}`} />

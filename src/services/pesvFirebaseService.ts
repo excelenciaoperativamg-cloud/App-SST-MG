@@ -627,7 +627,7 @@ function clampOptStr(val: unknown, maxLen: number): string | null {
 
 function getAuthenticatedUid(): string | null {
   const u = auth?.currentUser;
-  if (!u || !u.emailVerified) return null;
+  if (!u) return null;
   return u.uid;
 }
 

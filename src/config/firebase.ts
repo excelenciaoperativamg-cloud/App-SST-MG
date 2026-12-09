@@ -3,6 +3,7 @@ import {
   getAuth,
   Auth,
   GoogleAuthProvider,
+  signInAnonymously,
   signInWithPopup,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -206,6 +207,36 @@ export async function ensureFirebaseUserDoc(
     }
   } catch {
     // Do not block login if user profile creation is restricted
+  }
+}
+
+export async function ensureAnonymousFirebaseSession(): Promise<FirebaseUser> {
+  if (!auth) {
+    throw new Error('Firebase Auth no está disponible.');
+  }
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  try {
+    const cred = await signInAnonymously(auth);
+    return cred.user;
+  } catch (err: any) {
+    const code = err?.code || '';
+    const projectId = firebaseConfig.projectId || 'tu proyecto Firebase';
+    if (
+      code === 'auth/admin-restricted-operation' ||
+      code === 'auth/operation-not-allowed'
+    ) {
+      throw new Error(
+        `Para conectar Firebase sin pedir correo, habilita el proveedor "Anónimo" en Firebase Console -> Authentication -> Sign-in method del proyecto "${projectId}".`
+      );
+    }
+    if (code === 'auth/configuration-not-found') {
+      throw new Error(
+        `Firebase Authentication no está habilitado en "${projectId}". Activa Authentication -> Sign-in method -> Anónimo en Firebase Console.`
+      );
+    }
+    throw err;
   }
 }
 
