@@ -31,6 +31,9 @@ import {
   isFechaProximaRecargaHeader,
   getExtintorRechargeAlert,
   addOneYearISO,
+  isCompliancePercentageHeader,
+  isEvaluationHeader,
+  calculateComplianceStats,
   ExtintorRechargeAlert,
 } from '../../utils/emergencyHelpers';
 
@@ -573,6 +576,59 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
           <span className="font-semibold text-slate-800">{displayDate}</span>
           {(alert.status === 'expired' || alert.status === 'upcoming') && renderRechargeBadge(alert)}
         </div>
+      );
+    }
+
+    if (isCompliancePercentageHeader(header)) {
+      const evalCols = linkedSheet
+        ? linkedSheet.headers.filter((h) =>
+            isEvaluationHeader(h, linkedSheet.suggestions?.[h])
+          )
+        : [];
+      const rowStats =
+        row && evalCols.length > 0
+          ? calculateComplianceStats(evalCols.map((eh) => row.values[eh]))
+          : null;
+
+      let pctNum: number | null = rowStats?.percentage ?? null;
+      let pctText = rowStats?.formatted || '';
+
+      if (pctNum === null && clean) {
+        const parsed = parseFloat(clean.replace('%', '').replace(',', '.').trim());
+        if (!Number.isNaN(parsed)) {
+          const normalized =
+            !clean.includes('%') && parsed >= 0 && parsed <= 1
+              ? parsed * 100
+              : parsed;
+          pctNum = Math.round(normalized * 10) / 10;
+          pctText = `${Number.isInteger(pctNum) ? pctNum : pctNum.toFixed(1)}%`;
+        } else {
+          pctText = clean;
+        }
+      }
+
+      if (!pctText) return <span className="text-slate-300">—</span>;
+
+      const badgeColor =
+        pctNum === null
+          ? 'bg-slate-100 text-slate-700 border-slate-300'
+          : pctNum >= 90
+          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+          : pctNum >= 70
+          ? 'bg-amber-100 text-amber-800 border-amber-300'
+          : 'bg-red-100 text-red-800 border-red-300';
+
+      return (
+        <span
+          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black whitespace-nowrap ${badgeColor}`}
+          title={
+            rowStats && rowStats.evaluatedCount > 0
+              ? `${rowStats.cumpleCount} / ${rowStats.evaluatedCount} ítems cumplen`
+              : pctText
+          }
+        >
+          {pctText}
+        </span>
       );
     }
 
@@ -1253,13 +1309,48 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${getStatusBadge(
-                                rec.estado
-                              )}`}
-                            >
-                              {rec.estado}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${getStatusBadge(
+                                  rec.estado
+                                )}`}
+                              >
+                                {rec.estado}
+                              </span>
+                              {isEmergencyModule &&
+                                (() => {
+                                  const evalObj = rec.datosEspecificos?.evaluacionChecklist;
+                                  const stats =
+                                    evalObj && typeof evalObj === 'object'
+                                      ? calculateComplianceStats(
+                                          Object.values(evalObj) as Array<string | undefined>
+                                        )
+                                      : null;
+                                  const pctVal =
+                                    stats && stats.evaluatedCount > 0
+                                      ? stats.formatted
+                                      : String(
+                                          rec.datosEspecificos?.porcentajeCumplimiento || ''
+                                        );
+                                  if (!pctVal) return null;
+                                  const num = stats?.percentage ?? parseFloat(pctVal);
+                                  const badgeStyle =
+                                    Number.isNaN(num) || num === null
+                                      ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                      : num >= 90
+                                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                      : num >= 70
+                                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                      : 'bg-red-100 text-red-800 border-red-300';
+                                  return (
+                                    <span
+                                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black ${badgeStyle}`}
+                                    >
+                                      {pctVal} Cumplimiento
+                                    </span>
+                                  );
+                                })()}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
                             <button

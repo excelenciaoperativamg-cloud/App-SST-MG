@@ -182,6 +182,93 @@ export const getExtintorRechargeAlert = (
   };
 };
 
+export interface ComplianceStats {
+  cumpleCount: number;
+  noCumpleCount: number;
+  evaluatedCount: number;
+  percentage: number | null;
+  formatted: string;
+}
+
+export const isCompliancePercentageHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  return (
+    (n.includes('cumplimiento') &&
+      (header.includes('%') ||
+        n.includes('porcentaje') ||
+        n === 'cumplimiento' ||
+        n === 'cumplimiento total')) ||
+    (n.includes('porcentaje') && n.includes('cumpl'))
+  );
+};
+
+export const isWorkerCedulaHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  if (
+    n.includes('etiqueta') ||
+    n.includes('rotulo') ||
+    n.includes('senal') ||
+    n.includes('tarjeta') ||
+    n.includes('placa') ||
+    n.includes('extintor') ||
+    n.includes('camilla') ||
+    n.includes('cilindro') ||
+    n.includes('kit') ||
+    n.includes('sensor') ||
+    n.includes('lampara') ||
+    n.includes('lava')
+  ) {
+    return false;
+  }
+  return (
+    n.includes('cedula') ||
+    n === 'documento' ||
+    n.includes('numero documento') ||
+    n.includes('documento trabajador') ||
+    n === 'identificacion' ||
+    n.includes('numero identificacion') ||
+    n.includes('identificacion trabajador') ||
+    n.includes('identificacion inspector')
+  );
+};
+
+export const calculateComplianceStats = (
+  evalValues: Array<string | undefined>
+): ComplianceStats => {
+  let cumpleCount = 0;
+  let noCumpleCount = 0;
+
+  evalValues.forEach((raw) => {
+    const norm = normalizeCumpleValue(raw);
+    if (norm === 'Cumple') cumpleCount += 1;
+    else if (norm === 'No Cumple') noCumpleCount += 1;
+  });
+
+  const evaluatedCount = cumpleCount + noCumpleCount;
+  if (evaluatedCount === 0) {
+    return {
+      cumpleCount: 0,
+      noCumpleCount: 0,
+      evaluatedCount: 0,
+      percentage: null,
+      formatted: '',
+    };
+  }
+
+  // Cumple = 1, No Cumple = 0, divided by the quantity of evaluated items in this form
+  const rawPct = (cumpleCount / evaluatedCount) * 100;
+  const percentage = Math.round(rawPct * 10) / 10;
+  const formatted = `${Number.isInteger(percentage) ? percentage : percentage.toFixed(1)}%`;
+
+  return {
+    cumpleCount,
+    noCumpleCount,
+    evaluatedCount,
+    percentage,
+    formatted,
+  };
+};
+
 const CUMPLE_TOKENS = new Set([
   'CUMPLE',
   'BUENO',
@@ -338,7 +425,9 @@ export const isEvaluationHeader = (
   if (
     isEmergencyIdHeader(header) ||
     isYearOrMonthHeader(header) ||
-    isEmergencyDateHeader(header)
+    isEmergencyDateHeader(header) ||
+    isCompliancePercentageHeader(header) ||
+    isWorkerCedulaHeader(header)
   ) {
     return false;
   }
@@ -359,9 +448,6 @@ export const isEvaluationHeader = (
     n.includes('supervisor') ||
     n.includes('inspector') ||
     n.includes('responsable') ||
-    n.includes('cedula') ||
-    n.includes('documento') ||
-    n.includes('identificacion') ||
     n === 'nombre' ||
     n.includes('nombre trabajador') ||
     n === 'trabajador' ||
@@ -406,3 +492,89 @@ export const isEvaluationHeader = (
 
   return EVALUATION_KEYWORDS.some((kw) => n.includes(kw));
 };
+
+const GENERIC_IMAGE_WORDS = new Set([
+  'foto',
+  'fotos',
+  'fotografia',
+  'fotografica',
+  'imagen',
+  'imagenes',
+  'evidencia',
+  'evidencias',
+  'hallazgo',
+  'hallazgos',
+  'general',
+  'registro',
+  'no',
+  'cumple',
+  'de',
+  'del',
+  'la',
+  'el',
+  'los',
+  'las',
+  'por',
+]);
+
+/**
+ * Pairs an image/photo header (e.g. "Foto_Visib") with its corresponding evaluation header
+ * (e.g. "Visibilidad"). Returns null when the image header is a general evidence field.
+ */
+export const resolveLinkedEvaluationHeaderForImage = (
+  imageHeader: string,
+  imageIdx: number,
+  headers: string[],
+  evaluationHeaders: string[]
+): string | null => {
+  if (evaluationHeaders.length === 0) return null;
+
+  // 1. Direct adjacent pairing: evaluation column immediately followed by its Foto_* column
+  if (imageIdx > 0) {
+    const prevHeader = headers[imageIdx - 1];
+    if (prevHeader && evaluationHeaders.includes(prevHeader)) {
+      return prevHeader;
+    }
+  }
+
+  // 2. Semantic stem matching (e.g. "Foto_Visib" -> "Visibilidad", "Foto_Aseo" -> "Aseo")
+  const tokens = normalizeEmergencyHeader(imageHeader)
+    .split(' ')
+    .filter((t) => t && !GENERIC_IMAGE_WORDS.has(t));
+
+  if (tokens.length === 0) return null;
+
+  let bestMatch: string | null = null;
+  let bestScore = 0;
+
+  for (const evalHeader of evaluationHeaders) {
+    const evalWords = normalizeEmergencyHeader(evalHeader)
+      .split(' ')
+      .filter((w) => w.length >= 2 && !GENERIC_IMAGE_WORDS.has(w));
+    const evalFull = evalWords.join(' ');
+    let score = 0;
+
+    for (const tok of tokens) {
+      if (tok.length < 3) continue;
+      if (evalFull.includes(tok)) {
+        score += tok.length * 3;
+        continue;
+      }
+      for (const ew of evalWords) {
+        if (ew.startsWith(tok) || tok.startsWith(ew)) {
+          score += Math.min(tok.length, ew.length) * 3;
+        } else if (tok.length >= 3 && ew.length >= 3 && tok.slice(0, 3) === ew.slice(0, 3)) {
+          score += 5;
+        }
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = evalHeader;
+    }
+  }
+
+  return bestScore >= 5 ? bestMatch : null;
+};
+

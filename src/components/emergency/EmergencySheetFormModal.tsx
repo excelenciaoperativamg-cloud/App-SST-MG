@@ -33,6 +33,10 @@ import {
   isFechaProximaRecargaHeader,
   isEmergencyDateHeader,
   isEvaluationHeader,
+  isWorkerCedulaHeader,
+  isCompliancePercentageHeader,
+  calculateComplianceStats,
+  resolveLinkedEvaluationHeaderForImage,
   normalizeCumpleValue,
   isNoCumpleValue,
   addOneYearISO,
@@ -105,6 +109,7 @@ type EmergencyFieldKind =
   | 'area'
   | 'id'
   | 'evaluation'
+  | 'compliance'
   | 'text';
 
 const resolveFieldKind = (
@@ -125,11 +130,14 @@ const resolveFieldKind = (
   ) {
     return 'textarea';
   }
+  if (isCompliancePercentageHeader(header)) {
+    return 'compliance';
+  }
   if (n.includes('sede')) return 'sede';
   if (isEmergencyDateHeader(header)) {
     return 'date';
   }
-  if (n.includes('cedula') || n.includes('documento') || n.includes('identificacion')) {
+  if (isWorkerCedulaHeader(header)) {
     return 'cedula';
   }
   if (n.includes('supervisor')) return 'supervisor';
@@ -262,6 +270,32 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       (h, idx) => resolveFieldKind(h, idx, sheet.suggestions?.[h]) === 'image'
     );
   }, [sheet]);
+
+  const imageToEvaluationMap = useMemo(() => {
+    const map: Record<string, string | null> = {};
+    if (!sheet) return map;
+    sheet.headers.forEach((h, idx) => {
+      if (resolveFieldKind(h, idx, sheet.suggestions?.[h]) === 'image') {
+        map[h] = resolveLinkedEvaluationHeaderForImage(
+          h,
+          idx,
+          sheet.headers,
+          evaluationHeaders
+        );
+      }
+    });
+    return map;
+  }, [sheet, evaluationHeaders]);
+
+  const complianceHeaders = useMemo(() => {
+    if (!sheet) return [];
+    return sheet.headers.filter((h) => isCompliancePercentageHeader(h));
+  }, [sheet]);
+
+  const complianceStats = useMemo(
+    () => calculateComplianceStats(evaluationHeaders.map((h) => values[h])),
+    [evaluationHeaders, values]
+  );
 
   const hasNoCumple = useMemo(
     () => evaluationHeaders.some((h) => isNoCumpleValue(values[h])),
@@ -398,6 +432,22 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       initial['Evidencia_No_Cumple'] = rowToEdit.values['Evidencia_No_Cumple'];
     }
 
+    // Sync % Cumplimiento on load using Cumple=1, No Cumple=0 / evaluated items
+    if (complianceHeaders.length > 0 && evaluationHeaders.length > 0) {
+      const initStats = calculateComplianceStats(
+        evaluationHeaders.map((eh) => initial[eh])
+      );
+      if (initStats.evaluatedCount > 0) {
+        complianceHeaders.forEach((ch) => {
+          initial[ch] = initStats.formatted;
+        });
+      } else if (!rowToEdit) {
+        complianceHeaders.forEach((ch) => {
+          initial[ch] = '';
+        });
+      }
+    }
+
     setValues(initial);
   }, [
     isOpen,
@@ -409,6 +459,8 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     userSiteId,
     fechaRecargaHeader,
     fechaProximaRecargaHeader,
+    complianceHeaders,
+    evaluationHeaders,
   ]);
 
   if (!isOpen || !sheet) return null;
@@ -452,8 +504,26 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         next[fechaProximaRecargaHeader] = addOneYearISO(newVal);
       }
 
-      // If evaluation changed and no item is No Cumple anymore, clear unsaved new photo captures
+      // If evaluation changed, recalculate % Cumplimiento and toggle No Cumple evidence cleanup
       if (evaluationHeaders.includes(header)) {
+        if (complianceHeaders.length > 0) {
+          const nextStats = calculateComplianceStats(
+            evaluationHeaders.map((eh) => next[eh])
+          );
+          complianceHeaders.forEach((ch) => {
+            next[ch] = nextStats.formatted;
+          });
+        }
+        if (!isNoCumpleValue(newVal)) {
+          imageHeaders.forEach((ih) => {
+            if (
+              imageToEvaluationMap[ih] === header &&
+              String(next[ih] || '').startsWith('data:image')
+            ) {
+              next[ih] = '';
+            }
+          });
+        }
         const stillHasNoCumple = evaluationHeaders.some((eh) => isNoCumpleValue(next[eh]));
         if (!stillHasNoCumple) {
           imageHeaders.forEach((ih) => {
@@ -468,7 +538,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       }
 
       // Auto-fill worker fields when Cedula matches Maestro
-      if (n.includes('cedula') || n.includes('documento') || n.includes('identificacion')) {
+      if (isWorkerCedulaHeader(header)) {
         const cleanDoc = newVal.split(' - ')[0].trim();
         next[header] = cleanDoc;
         const matchedWorker = scopedWorkers.find(
@@ -526,7 +596,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const isFieldRequired = (header: string, idx: number, kind: EmergencyFieldKind): boolean => {
     if (isEmergencyIdHeader(header) || isYearOrMonthHeader(header)) return false;
     const n = normalizeEmergencyHeader(header);
-    if (kind === 'textarea' || kind === 'image' || kind === 'signature') return false;
+    if (kind === 'textarea' || kind === 'image' || kind === 'signature' || kind === 'compliance') return false;
     if (n.includes('observa') || n.includes('comentario') || n.includes('nota')) return false;
     if (idx === 0 || kind === 'sede' || n === 'fecha' || n === 'fecha inspeccion') return true;
     return false;
@@ -564,11 +634,29 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         }
       }
 
-      // Do not submit photo attachments when all evaluations are Cumple
-      if (!hasNoCumple) {
-        imageHeaders.forEach((ih) => {
+      // Enforce % Cumplimiento = (Cumple=1, No Cumple=0) / total items evaluated in this form
+      if (complianceHeaders.length > 0 && evaluationHeaders.length > 0) {
+        const finalStats = calculateComplianceStats(
+          evaluationHeaders.map((eh) => enforcedValues[eh])
+        );
+        if (finalStats.evaluatedCount > 0) {
+          complianceHeaders.forEach((ch) => {
+            enforcedValues[ch] = finalStats.formatted;
+          });
+        }
+      }
+
+      // Clear photo attachments when the linked item (or whole form) is not No Cumple
+      imageHeaders.forEach((ih) => {
+        const linkedEval = imageToEvaluationMap[ih];
+        const shouldKeep = linkedEval
+          ? isNoCumpleValue(enforcedValues[linkedEval])
+          : hasNoCumple;
+        if (!shouldKeep) {
           enforcedValues[ih] = '';
-        });
+        }
+      });
+      if (!hasNoCumple) {
         delete enforcedValues['Evidencia_No_Cumple'];
       }
 
@@ -654,8 +742,12 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
               const suggestions = getSmartSuggestions(header);
 
               if (kind === 'image') {
-                // Only show photo capture when at least one evaluation criterion is No Cumple
-                if (!hasNoCumple) return null;
+                // Only show photo capture when its paired evaluation criterion (or general fallback) is No Cumple
+                const linkedEvalHeader = imageToEvaluationMap[header] ?? null;
+                const shouldShowPhoto = linkedEvalHeader
+                  ? isNoCumpleValue(values[linkedEvalHeader])
+                  : hasNoCumple;
+                if (!shouldShowPhoto) return null;
 
                 const isBase64 = val.startsWith('data:image');
                 const isDriveRef = Boolean(val && !isBase64);
@@ -666,7 +758,11 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                   >
                     <label className="flex items-center gap-1.5 font-bold text-red-800">
                       <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                      <span>{header} (Evidencia por hallazgo No Cumple)</span>
+                      <span>
+                        {linkedEvalHeader
+                          ? `${header} — Evidencia de "${linkedEvalHeader}" (No Cumple)`
+                          : `${header} (Evidencia por hallazgo No Cumple)`}
+                      </span>
                     </label>
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed border-red-300 bg-white">
                       <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white font-bold cursor-pointer transition-colors w-fit">
@@ -752,6 +848,40 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         <AlertTriangle className="w-3.5 h-3.5" />
                         <span>No Cumple</span>
                       </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (kind === 'compliance') {
+                const displayPct = complianceStats.formatted || val || '0%';
+                const pctColor =
+                  complianceStats.percentage === null
+                    ? 'text-slate-700 bg-slate-100 border-slate-300'
+                    : complianceStats.percentage >= 90
+                    ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
+                    : complianceStats.percentage >= 70
+                    ? 'text-amber-800 bg-amber-50 border-amber-300'
+                    : 'text-red-800 bg-red-50 border-red-300';
+
+                return (
+                  <div
+                    key={header}
+                    className={`rounded-xl border p-3 flex flex-col justify-between gap-1.5 ${pctColor}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block font-bold text-[#0A2958]">{header}</label>
+                      <span className="text-[10px] font-bold bg-white/80 text-[#0A2958] border border-slate-200 px-2 py-0.5 rounded-md">
+                        Automático
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-lg font-black">{displayPct}</span>
+                      <span className="text-[10px] font-semibold">
+                        {complianceStats.evaluatedCount > 0
+                          ? `${complianceStats.cumpleCount} / ${complianceStats.evaluatedCount} ítems cumplen (Cumple=1, No Cumple=0)`
+                          : 'Evalúa los ítems para calcular'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -1030,6 +1160,33 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Live % Cumplimiento summary when sheet has evaluation items without explicit % Cumplimiento column */}
+            {evaluationHeaders.length > 0 && complianceHeaders.length === 0 && (
+              <div className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-[#0A2958] block">% Cumplimiento del Formulario</span>
+                  <span className="text-[10px] text-slate-600">
+                    Cumple = 1, No Cumple = 0 · dividido entre {complianceStats.evaluatedCount} de {evaluationHeaders.length} ítems evaluados
+                  </span>
+                </div>
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-black border ${
+                    complianceStats.percentage === null
+                      ? 'bg-white text-slate-600 border-slate-300'
+                      : complianceStats.percentage >= 90
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : complianceStats.percentage >= 70
+                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-red-100 text-red-800 border-red-300'
+                  }`}
+                >
+                  {complianceStats.evaluatedCount > 0
+                    ? `${complianceStats.formatted} (${complianceStats.cumpleCount}/${complianceStats.evaluatedCount})`
+                    : 'Pendiente'}
+                </span>
               </div>
             )}
           </div>

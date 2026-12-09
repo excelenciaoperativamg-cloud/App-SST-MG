@@ -22,6 +22,7 @@ import { SSTRecord, SSTRecordStatus, EvidenciaArchivo } from '../../types';
 import { EmergencyResponsableSST } from '../../types/emergency';
 import {
   addOneYearISO,
+  calculateComplianceStats,
   getExtintorRechargeAlert,
   normalizeCumpleValue,
 } from '../../utils/emergencyHelpers';
@@ -123,6 +124,11 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
 
   const hasNoCumple = useMemo(
     () => Object.values(evaluacionChecklist).some((v) => v === 'No Cumple'),
+    [evaluacionChecklist]
+  );
+
+  const complianceStats = useMemo(
+    () => calculateComplianceStats(Object.values(evaluacionChecklist)),
     [evaluacionChecklist]
   );
 
@@ -342,6 +348,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       ? {
           ...(recordToEdit?.datosEspecificos || {}),
           evaluacionChecklist,
+          porcentajeCumplimiento: complianceStats.formatted,
           ...(isExtintores
             ? {
                 fechaRecarga,
@@ -730,12 +737,29 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
           {/* Emergency Checklist Evaluation: strictly Cumple / No Cumple */}
           {isEmergencyModule && emergencyChecklistItems.length > 0 && (
             <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-[#0A2958]">
-                  Criterios de Evaluación — {currentSub.nombre}
-                </h3>
-                <span className="text-[10px] font-semibold text-slate-500">
-                  Opciones: Cumple / No Cumple
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-[#0A2958]">
+                    Criterios de Evaluación — {currentSub.nombre}
+                  </h3>
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    Cumple = 1, No Cumple = 0 · dividido entre ítems evaluados
+                  </span>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-black border ${
+                    complianceStats.percentage === null
+                      ? 'bg-white text-slate-600 border-slate-300'
+                      : complianceStats.percentage >= 90
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : complianceStats.percentage >= 70
+                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-red-100 text-red-800 border-red-300'
+                  }`}
+                >
+                  {complianceStats.evaluatedCount > 0
+                    ? `% Cumplimiento: ${complianceStats.formatted} (${complianceStats.cumpleCount}/${complianceStats.evaluatedCount})`
+                    : '% Cumplimiento: Pendiente'}
                 </span>
               </div>
 
