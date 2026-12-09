@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  X,
-  Save,
   Camera,
   Flame,
   CheckCircle2,
@@ -10,14 +8,36 @@ import {
   Trash2,
   Building2,
   Calendar,
+  AlertTriangle,
+  UserCheck,
+  X,
+  Save,
 } from 'lucide-react';
-import { EmergencySheetData, EmergencySheetRow } from '../../types/emergency';
+import {
+  EmergencySheetData,
+  EmergencySheetRow,
+  EmergencyResponsableSST,
+} from '../../types/emergency';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 import { storageService } from '../../services/storageService';
 import { googleDriveService } from '../../services/googleDriveService';
 import { CATALOGO_AREAS, getAnioFecha, getMesEspanol } from '../../types/epp';
 import { SignaturePad } from '../common/SignaturePad';
+import {
+  normalizeEmergencyHeader,
+  isEmergencyIdHeader,
+  isYearOrMonthHeader,
+  isExtintoresSheetName,
+  isFechaRecargaHeader,
+  isFechaProximaRecargaHeader,
+  isEmergencyDateHeader,
+  isEvaluationHeader,
+  normalizeCumpleValue,
+  isNoCumpleValue,
+  addOneYearISO,
+  getExtintorRechargeAlert,
+} from '../../utils/emergencyHelpers';
 
 interface EmergencySheetFormModalProps {
   isOpen: boolean;
@@ -26,27 +46,6 @@ interface EmergencySheetFormModalProps {
   rowToEdit?: EmergencySheetRow | null;
   onSaved?: (message: string) => void;
 }
-
-const normalizeHeader = (text: string): string =>
-  String(text || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-const isIdHeader = (header: string): boolean => {
-  const n = normalizeHeader(header);
-  return (
-    n === 'id' ||
-    n.startsWith('id ') ||
-    n.endsWith(' id') ||
-    n === 'idregistro' ||
-    n === 'n registro' ||
-    n === 'nro registro'
-  );
-};
 
 const compressImageDataUrl = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -86,13 +85,62 @@ const compressImageDataUrl = (file: File): Promise<string> => {
 
 const generateRowId = (sheetName: string): string => {
   const prefix =
-    normalizeHeader(sheetName)
+    normalizeEmergencyHeader(sheetName)
       .replace(/[^a-z0-9]/g, '')
       .slice(0, 3)
       .toUpperCase() || 'EMG';
   const rand = Math.floor(1000 + Math.random() * 9000);
   const tail = Date.now().toString().slice(-4);
   return `${prefix}-${tail}${rand}`;
+};
+
+type EmergencyFieldKind =
+  | 'signature'
+  | 'image'
+  | 'textarea'
+  | 'sede'
+  | 'date'
+  | 'cedula'
+  | 'supervisor'
+  | 'area'
+  | 'id'
+  | 'evaluation'
+  | 'text';
+
+const resolveFieldKind = (
+  header: string,
+  idx: number,
+  suggestions?: string[]
+): EmergencyFieldKind => {
+  const n = normalizeEmergencyHeader(header);
+  if (n.includes('firma')) return 'signature';
+  if (n.includes('foto') || n.includes('imagen') || n.includes('evidencia')) return 'image';
+  if (
+    n.includes('observacion') ||
+    n.includes('hallazgo') ||
+    n.includes('accion') ||
+    n.includes('comentario') ||
+    n.includes('recomendacion') ||
+    n.includes('novedad')
+  ) {
+    return 'textarea';
+  }
+  if (n.includes('sede')) return 'sede';
+  if (isEmergencyDateHeader(header)) {
+    return 'date';
+  }
+  if (n.includes('cedula') || n.includes('documento') || n.includes('identificacion')) {
+    return 'cedula';
+  }
+  if (n.includes('supervisor')) return 'supervisor';
+  if (n === 'area' || n.includes('area')) return 'area';
+  if (idx === 0 && (n.startsWith('id') || n.includes('codigo') || n.includes('consecutivo'))) {
+    return 'id';
+  }
+  if (isEvaluationHeader(header, suggestions)) {
+    return 'evaluation';
+  }
+  return 'text';
 };
 
 export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = ({
@@ -109,6 +157,18 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const [values, setValues] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [allResponsablesSST, setAllResponsablesSST] = useState<EmergencyResponsableSST[]>(() =>
+    storageService.getEmergencyResponsables()
+  );
+
+  useEffect(() => {
+    const refreshResp = () => {
+      setAllResponsablesSST(storageService.getEmergencyResponsables());
+    };
+    refreshResp();
+    window.addEventListener('mg-sst-data-change', refreshResp);
+    return () => window.removeEventListener('mg-sst-data-change', refreshResp);
+  }, [isOpen]);
 
   const isAdmin = user?.role === 'admin';
   const userSiteId = user?.siteId || '';
@@ -148,13 +208,85 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     return sedes[0]?.id || 'MG-MG';
   }, [scopedSiteId, sedes]);
 
-  // Identify Sede header on this sheet so workers/supervisors filter cleanly
   const sedeHeaderName = useMemo(() => {
     if (!sheet) return '';
-    return sheet.headers.find((h) => normalizeHeader(h).includes('sede')) || '';
+    return sheet.headers.find((h) => normalizeEmergencyHeader(h).includes('sede')) || '';
   }, [sheet]);
 
+  const isExtintorSheet = useMemo(
+    () => (sheet ? isExtintoresSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isResponsableInspeccionHeader = (header: string): boolean => {
+    const n = normalizeEmergencyHeader(header);
+    return !n.includes('firma') && (n.includes('responsable') || n.includes('inspector'));
+  };
+
+  const getResponsablesForSede = (targetSede: string): EmergencyResponsableSST[] => {
+    const resolvedTarget = storageService.resolveEmergencySedeCode(targetSede).toUpperCase();
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return allResponsablesSST;
+    }
+    return allResponsablesSST.filter((item) => {
+      const itemSede = storageService
+        .resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '')
+        .toUpperCase();
+      return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
+    });
+  };
+
+  const fechaRecargaHeader = useMemo(() => {
+    if (!sheet) return '';
+    return sheet.headers.find((h) => isFechaRecargaHeader(h)) || '';
+  }, [sheet]);
+
+  const fechaProximaRecargaHeader = useMemo(() => {
+    if (!sheet) return '';
+    return sheet.headers.find((h) => isFechaProximaRecargaHeader(h)) || '';
+  }, [sheet]);
+
+  const evaluationHeaders = useMemo(() => {
+    if (!sheet) return [];
+    return sheet.headers.filter(
+      (h, idx) =>
+        !isEmergencyIdHeader(h) &&
+        !isYearOrMonthHeader(h) &&
+        resolveFieldKind(h, idx, sheet.suggestions?.[h]) === 'evaluation'
+    );
+  }, [sheet]);
+
+  const imageHeaders = useMemo(() => {
+    if (!sheet) return [];
+    return sheet.headers.filter(
+      (h, idx) => resolveFieldKind(h, idx, sheet.suggestions?.[h]) === 'image'
+    );
+  }, [sheet]);
+
+  const hasNoCumple = useMemo(
+    () => evaluationHeaders.some((h) => isNoCumpleValue(values[h])),
+    [evaluationHeaders, values]
+  );
+
   const currentFormSede = (sedeHeaderName ? values[sedeHeaderName] : '') || defaultSede;
+  const effectiveLoggedSede =
+    !isAdmin && userSiteId && userSiteId !== 'TODAS'
+      ? userSiteId.trim()
+      : currentFormSede || (activeSiteId && activeSiteId !== 'TODAS' ? activeSiteId.trim() : '');
+
+  const extintoresResponsables = useMemo(() => {
+    if (!isExtintorSheet) return [];
+    const resolvedTarget = storageService.resolveEmergencySedeCode(effectiveLoggedSede).toUpperCase();
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return allResponsablesSST;
+    }
+    return allResponsablesSST.filter((item) => {
+      const itemSede = storageService
+        .resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '')
+        .toUpperCase();
+      return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
+    });
+  }, [isExtintorSheet, effectiveLoggedSede, allResponsablesSST]);
 
   // Supervisors from Maestro scoped to currentFormSede (excluding JERSSON SUAREZ)
   const supervisorOptions = useMemo(() => {
@@ -194,8 +326,9 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     const initial: Record<string, string> = {};
 
     sheet.headers.forEach((header, idx) => {
-      const n = normalizeHeader(header);
+      const n = normalizeEmergencyHeader(header);
       const existing = rowToEdit?.values?.[header];
+      const kind = resolveFieldKind(header, idx, sheet.suggestions?.[header]);
 
       if (rowToEdit) {
         if (n.includes('sede')) {
@@ -204,13 +337,16 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
           } else {
             initial[header] = resolveSedeCode(existing !== undefined ? String(existing) : '');
           }
+        } else if (kind === 'evaluation') {
+          const raw = existing !== undefined ? String(existing) : '';
+          initial[header] = normalizeCumpleValue(raw) || raw;
         } else {
           initial[header] = existing !== undefined ? String(existing) : '';
         }
         return;
       }
 
-      // Smart defaults for new inspection row
+      // Smart defaults for new inspection row (Año/Mes kept silently synced for Drive columns)
       if (idx === 0 && (n.startsWith('id') || n.includes('codigo') || n.includes('consecutivo'))) {
         initial[header] = generateRowId(sheet.sheetName);
       } else if (n === 'fecha' || n === 'fecha inspeccion' || n === 'fecha registro') {
@@ -221,31 +357,113 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         initial[header] = String(getMesEspanol(todayISO));
       } else if (n.includes('sede')) {
         initial[header] = defaultSede;
-      } else if (n.includes('inspector') || (n.includes('responsable') && !n.includes('firma'))) {
-        initial[header] = user?.displayName || '';
+      } else if (isResponsableInspeccionHeader(header)) {
+        if (isExtintorSheet) {
+          const sedeRespList = getResponsablesForSede(
+            !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : defaultSede
+          );
+          if (sedeRespList.length > 0) {
+            const matchedUserResp = sedeRespList.find(
+              (r) =>
+                r.nombre.trim().toUpperCase() ===
+                String(user?.displayName || '').trim().toUpperCase()
+            );
+            if (matchedUserResp) {
+              initial[header] = matchedUserResp.nombre;
+            } else if (sedeRespList.length === 1) {
+              initial[header] = sedeRespList[0].nombre;
+            } else {
+              initial[header] = '';
+            }
+          } else {
+            initial[header] = user?.displayName || '';
+          }
+        } else {
+          initial[header] = user?.displayName || '';
+        }
       } else {
         initial[header] = '';
       }
     });
 
+    // Enforce Extintores Fecha próxima Recarga = Fecha de Recarga + 1 year
+    if (fechaRecargaHeader && fechaProximaRecargaHeader && initial[fechaRecargaHeader]) {
+      const autoNext = addOneYearISO(initial[fechaRecargaHeader]);
+      if (autoNext) {
+        initial[fechaProximaRecargaHeader] = autoNext;
+      }
+    }
+
+    if (rowToEdit?.values?.['Evidencia_No_Cumple']) {
+      initial['Evidencia_No_Cumple'] = rowToEdit.values['Evidencia_No_Cumple'];
+    }
+
     setValues(initial);
-  }, [isOpen, sheet, rowToEdit, defaultSede, user]);
+  }, [
+    isOpen,
+    sheet,
+    rowToEdit,
+    defaultSede,
+    user,
+    isAdmin,
+    userSiteId,
+    fechaRecargaHeader,
+    fechaProximaRecargaHeader,
+  ]);
 
   if (!isOpen || !sheet) return null;
 
   const handleFieldChange = (header: string, newVal: string) => {
-    const n = normalizeHeader(header);
+    const n = normalizeEmergencyHeader(header);
     setValues((prev) => {
       const next: Record<string, string> = { ...prev, [header]: newVal };
 
-      // Sync Año / Mes when primary Fecha changes
+      // Silently sync Año / Mes when primary Fecha changes
       if (n === 'fecha' || n === 'fecha inspeccion' || n === 'fecha registro') {
         if (/^\d{4}-\d{2}-\d{2}$/.test(newVal)) {
           sheet.headers.forEach((h) => {
-            const nh = normalizeHeader(h);
+            const nh = normalizeEmergencyHeader(h);
             if (nh === 'ano' || nh === 'año') next[h] = String(getAnioFecha(newVal));
             if (nh === 'mes') next[h] = String(getMesEspanol(newVal));
           });
+        }
+      }
+
+      // Extintores: update Responsable Inspección when Sede changes
+      if (n.includes('sede') && isExtintorSheet) {
+        const nextSede = !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : newVal;
+        const nextRespList = getResponsablesForSede(nextSede);
+        if (nextRespList.length > 0) {
+          sheet.headers.forEach((h) => {
+            if (!isResponsableInspeccionHeader(h)) return;
+            const currentVal = String(next[h] || '').trim().toUpperCase();
+            const stillValid = nextRespList.some(
+              (r) => r.nombre.trim().toUpperCase() === currentVal
+            );
+            if (!stillValid) {
+              next[h] = nextRespList.length === 1 ? nextRespList[0].nombre : '';
+            }
+          });
+        }
+      }
+
+      // Extintores: auto-calculate Fecha próxima Recarga = Fecha de Recarga + 1 year
+      if (isFechaRecargaHeader(header) && fechaProximaRecargaHeader) {
+        next[fechaProximaRecargaHeader] = addOneYearISO(newVal);
+      }
+
+      // If evaluation changed and no item is No Cumple anymore, clear unsaved new photo captures
+      if (evaluationHeaders.includes(header)) {
+        const stillHasNoCumple = evaluationHeaders.some((eh) => isNoCumpleValue(next[eh]));
+        if (!stillHasNoCumple) {
+          imageHeaders.forEach((ih) => {
+            if (String(next[ih] || '').startsWith('data:image')) {
+              next[ih] = '';
+            }
+          });
+          if (String(next['Evidencia_No_Cumple'] || '').startsWith('data:image')) {
+            next['Evidencia_No_Cumple'] = '';
+          }
         }
       }
 
@@ -258,7 +476,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         );
         if (matchedWorker) {
           sheet.headers.forEach((h) => {
-            const nh = normalizeHeader(h);
+            const nh = normalizeEmergencyHeader(h);
             if (nh === 'nombre' || nh.includes('nombre trabajador') || nh === 'trabajador') {
               next[h] = matchedWorker.nombre;
             } else if (nh === 'cargo' || nh === 'labor' || nh === 'puesto') {
@@ -291,37 +509,8 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     }
   };
 
-  const getFieldKind = (header: string, idx: number) => {
-    const n = normalizeHeader(header);
-    if (n.includes('firma')) return 'signature';
-    if (n.includes('foto') || n.includes('imagen') || n.includes('evidencia')) return 'image';
-    if (
-      n.includes('observacion') ||
-      n.includes('hallazgo') ||
-      n.includes('accion') ||
-      n.includes('comentario') ||
-      n.includes('recomendacion') ||
-      n.includes('novedad')
-    ) {
-      return 'textarea';
-    }
-    if (n.includes('sede')) return 'sede';
-    if (n.includes('fecha') || n.includes('vencimiento') || n.includes('recarga') || n.includes('proxima')) {
-      return 'date';
-    }
-    if (n.includes('cedula') || n.includes('documento') || n.includes('identificacion')) {
-      return 'cedula';
-    }
-    if (n.includes('supervisor')) return 'supervisor';
-    if (n === 'area' || n.includes('area')) return 'area';
-    if (idx === 0 && (n.startsWith('id') || n.includes('codigo') || n.includes('consecutivo'))) {
-      return 'id';
-    }
-    return 'text';
-  };
-
   const getSmartSuggestions = (header: string): string[] => {
-    const n = normalizeHeader(header);
+    const n = normalizeEmergencyHeader(header);
     const fromSheet = sheet.suggestions?.[header] || [];
     const merged = new Set<string>(fromSheet);
 
@@ -329,44 +518,14 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       CATALOGO_AREAS.forEach((a) => merged.add(a));
     } else if (n.includes('supervisor')) {
       supervisorOptions.forEach((s) => merged.add(s));
-    } else if (
-      n.includes('estado') ||
-      n.includes('condicion') ||
-      n.includes('presion') ||
-      n.includes('manometro') ||
-      n.includes('manguera') ||
-      n.includes('boquilla') ||
-      n.includes('cilindro') ||
-      n.includes('pintura') ||
-      n.includes('soporte') ||
-      n.includes('ruedas') ||
-      n.includes('correas') ||
-      n.includes('limpieza') ||
-      n.includes('autonomia') ||
-      n.includes('bateria')
-    ) {
-      ['BUENO', 'REGULAR', 'MALO', 'N/A'].forEach((opt) => merged.add(opt));
-    } else if (
-      n.includes('senalizacion') ||
-      n.includes('señalizacion') ||
-      n.includes('acceso') ||
-      n.includes('despejado') ||
-      n.includes('precinto') ||
-      n.includes('pasador') ||
-      n.includes('etiqueta') ||
-      n.includes('cumple') ||
-      n.includes('funciona') ||
-      n.includes('completo')
-    ) {
-      ['SI', 'NO', 'N/A'].forEach((opt) => merged.add(opt));
     }
 
     return Array.from(merged);
   };
 
-  const isFieldRequired = (header: string, idx: number, kind: string): boolean => {
-    if (isIdHeader(header)) return false;
-    const n = normalizeHeader(header);
+  const isFieldRequired = (header: string, idx: number, kind: EmergencyFieldKind): boolean => {
+    if (isEmergencyIdHeader(header) || isYearOrMonthHeader(header)) return false;
+    const n = normalizeEmergencyHeader(header);
     if (kind === 'textarea' || kind === 'image' || kind === 'signature') return false;
     if (n.includes('observa') || n.includes('comentario') || n.includes('nota')) return false;
     if (idx === 0 || kind === 'sede' || n === 'fecha' || n === 'fecha inspeccion') return true;
@@ -377,10 +536,10 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     e.preventDefault();
     setErrorMsg(null);
 
-    // Validate critical required fields
     for (let i = 0; i < sheet.headers.length; i++) {
       const h = sheet.headers[i];
-      const kind = getFieldKind(h, i);
+      if (isEmergencyIdHeader(h) || isYearOrMonthHeader(h)) continue;
+      const kind = resolveFieldKind(h, i, sheet.suggestions?.[h]);
       if (isFieldRequired(h, i, kind) && !String(values[h] || '').trim()) {
         setErrorMsg(`El campo "${h}" es obligatorio.`);
         return;
@@ -392,9 +551,27 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       const firstHeader = sheet.headers[0];
       const rowId = String(values[firstHeader] || rowToEdit?.rowId || generateRowId(sheet.sheetName)).trim();
       const enforcedValues: Record<string, string> = { ...values };
+
       if (!isAdmin && userSiteId && userSiteId !== 'TODAS' && sedeHeaderName) {
         enforcedValues[sedeHeaderName] = userSiteId.trim();
       }
+
+      // Ensure Extintores Fecha próxima Recarga is strictly +1 year on submit
+      if (fechaRecargaHeader && fechaProximaRecargaHeader && enforcedValues[fechaRecargaHeader]) {
+        const autoNext = addOneYearISO(enforcedValues[fechaRecargaHeader]);
+        if (autoNext) {
+          enforcedValues[fechaProximaRecargaHeader] = autoNext;
+        }
+      }
+
+      // Do not submit photo attachments when all evaluations are Cumple
+      if (!hasNoCumple) {
+        imageHeaders.forEach((ih) => {
+          enforcedValues[ih] = '';
+        });
+        delete enforcedValues['Evidencia_No_Cumple'];
+      }
+
       const rowPayload: EmergencySheetRow = {
         rowNumber: rowToEdit?.rowNumber,
         rowId,
@@ -468,70 +645,33 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {sheet.headers.map((header, idx) => {
-              if (isIdHeader(header)) return null;
-              const kind = getFieldKind(header, idx);
+              if (isEmergencyIdHeader(header) || isYearOrMonthHeader(header)) return null;
+
+              const kind = resolveFieldKind(header, idx, sheet.suggestions?.[header]);
               const val = values[header] ?? '';
               const required = isFieldRequired(header, idx, kind);
               const datalistId = `em-dl-${idx}-${header.replace(/[^a-zA-Z0-9]/g, '')}`;
               const suggestions = getSmartSuggestions(header);
 
-              if (kind === 'textarea') {
-                return (
-                  <div key={header} className="md:col-span-2 space-y-1.5">
-                    <label className="block font-bold text-[#0A2958]">
-                      {header}
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={val}
-                      onChange={(e) => handleFieldChange(header, e.target.value)}
-                      placeholder={`Ingresa ${header.toLowerCase()}...`}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-                    />
-                  </div>
-                );
-              }
-
-              if (kind === 'signature') {
-                const isDriveRef = val && !val.startsWith('data:image');
-                return (
-                  <div key={header} className="md:col-span-2 space-y-2">
-                    {isDriveRef && (
-                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-emerald-800">
-                        <span className="font-semibold flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          Firma registrada en Drive ({val})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleFieldChange(header, '')}
-                          className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
-                        >
-                          Cambiar firma
-                        </button>
-                      </div>
-                    )}
-                    {!isDriveRef && (
-                      <SignaturePad
-                        label={header}
-                        value={val}
-                        onChange={(dataUrl) => handleFieldChange(header, dataUrl)}
-                      />
-                    )}
-                  </div>
-                );
-              }
-
               if (kind === 'image') {
+                // Only show photo capture when at least one evaluation criterion is No Cumple
+                if (!hasNoCumple) return null;
+
                 const isBase64 = val.startsWith('data:image');
                 const isDriveRef = Boolean(val && !isBase64);
                 return (
-                  <div key={header} className="md:col-span-2 space-y-2">
-                    <label className="block font-bold text-[#0A2958]">{header}</label>
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50">
-                      <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0A2958] hover:bg-[#123970] text-white font-bold cursor-pointer transition-colors w-fit">
+                  <div
+                    key={header}
+                    className="md:col-span-2 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3.5"
+                  >
+                    <label className="flex items-center gap-1.5 font-bold text-red-800">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                      <span>{header} (Evidencia por hallazgo No Cumple)</span>
+                    </label>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed border-red-300 bg-white">
+                      <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white font-bold cursor-pointer transition-colors w-fit">
                         <Camera className="w-4 h-4" />
-                        <span>{val ? 'Reemplazar Foto / Evidencia' : 'Adjuntar o Tomar Foto'}</span>
+                        <span>{val ? 'Reemplazar Foto / Evidencia' : 'Tomar o Adjuntar Foto'}</span>
                         <input
                           type="file"
                           accept="image/*"
@@ -577,6 +717,91 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 );
               }
 
+              if (kind === 'evaluation') {
+                const normalizedEval = normalizeCumpleValue(val);
+                return (
+                  <div
+                    key={header}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex flex-col justify-between gap-2.5"
+                  >
+                    <label className="block font-bold text-[#0A2958] leading-snug">
+                      {header}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleFieldChange(header, 'Cumple')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                          normalizedEval === 'Cumple'
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50 hover:border-emerald-300'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Cumple</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleFieldChange(header, 'No Cumple')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                          normalizedEval === 'No Cumple'
+                            ? 'bg-[#E60000] text-white border-[#E60000] shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-red-50 hover:border-red-300'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>No Cumple</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (kind === 'textarea') {
+                return (
+                  <div key={header} className="md:col-span-2 space-y-1.5">
+                    <label className="block font-bold text-[#0A2958]">{header}</label>
+                    <textarea
+                      rows={3}
+                      value={val}
+                      onChange={(e) => handleFieldChange(header, e.target.value)}
+                      placeholder={`Ingresa ${header.toLowerCase()}...`}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                    />
+                  </div>
+                );
+              }
+
+              if (kind === 'signature') {
+                const isDriveRef = val && !val.startsWith('data:image');
+                return (
+                  <div key={header} className="md:col-span-2 space-y-2">
+                    {isDriveRef && (
+                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-emerald-800">
+                        <span className="font-semibold flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          Firma registrada en Drive ({val})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleFieldChange(header, '')}
+                          className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
+                        >
+                          Cambiar firma
+                        </button>
+                      </div>
+                    )}
+                    {!isDriveRef && (
+                      <SignaturePad
+                        label={header}
+                        value={val}
+                        onChange={(dataUrl) => handleFieldChange(header, dataUrl)}
+                      />
+                    )}
+                  </div>
+                );
+              }
+
               if (kind === 'sede') {
                 const locked = !isAdmin && Boolean(userSiteId && userSiteId !== 'TODAS');
                 const knownIds = new Set(availableSedes.map((s) => s.id));
@@ -611,21 +836,55 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
 
               if (kind === 'date') {
                 const isIso = !val || /^\d{4}-\d{2}-\d{2}$/.test(val);
+                const isRechargeDate = isFechaRecargaHeader(header);
+                const isAutoNextRecharge =
+                  isFechaProximaRecargaHeader(header) && Boolean(fechaRecargaHeader);
+                const rechargeAlert = isAutoNextRecharge
+                  ? getExtintorRechargeAlert(val, values[fechaRecargaHeader])
+                  : null;
+
                 return (
                   <div key={header} className="space-y-1.5">
-                    <label className="block font-bold text-[#0A2958]">
-                      {header} {required && <span className="text-[#E60000]">*</span>}
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block font-bold text-[#0A2958]">
+                        {header} {required && <span className="text-[#E60000]">*</span>}
+                      </label>
+                      {isAutoNextRecharge && (
+                        <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                          Calculada (+1 año)
+                        </span>
+                      )}
+                    </div>
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                       <input
                         type={isIso ? 'date' : 'text'}
                         value={val}
                         onChange={(e) => handleFieldChange(header, e.target.value)}
+                        readOnly={isAutoNextRecharge}
                         required={required}
-                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                        className={`w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958] ${
+                          isAutoNextRecharge ? 'bg-slate-100 font-bold text-[#0A2958] cursor-not-allowed' : 'bg-white'
+                        }`}
                       />
                     </div>
+                    {isRechargeDate && fechaProximaRecargaHeader && (
+                      <p className="text-[10px] text-slate-500">
+                        Al indicar esta fecha se calcula automáticamente la próxima recarga a 1 año.
+                      </p>
+                    )}
+                    {isAutoNextRecharge &&
+                      rechargeAlert &&
+                      (rechargeAlert.status === 'expired' || rechargeAlert.status === 'upcoming') && (
+                        <p
+                          className={`text-[10px] font-bold flex items-center gap-1 ${
+                            rechargeAlert.status === 'expired' ? 'text-red-600' : 'text-amber-700'
+                          }`}
+                        >
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>{rechargeAlert.label}</span>
+                        </p>
+                      )}
                   </div>
                 );
               }
@@ -650,6 +909,50 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         <option key={w.id} value={`${w.cedula} - ${w.nombre}`} />
                       ))}
                     </datalist>
+                  </div>
+                );
+              }
+
+              if (isExtintorSheet && isResponsableInspeccionHeader(header) && extintoresResponsables.length > 0) {
+                const knownNames = new Set(
+                  extintoresResponsables.map((r) => r.nombre.trim().toUpperCase())
+                );
+                const hasLegacyValue = Boolean(
+                  val.trim() && !knownNames.has(val.trim().toUpperCase())
+                );
+                const sedeLabel =
+                  effectiveLoggedSede && effectiveLoggedSede !== 'TODAS'
+                    ? effectiveLoggedSede
+                    : 'Todas las sedes';
+
+                return (
+                  <div key={header} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block font-bold text-[#0A2958]">
+                        {header} {required && <span className="text-[#E60000]">*</span>}
+                      </label>
+                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                        Responsables_SST ({sedeLabel})
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <select
+                        value={val}
+                        onChange={(e) => handleFieldChange(header, e.target.value)}
+                        required={required}
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                      >
+                        <option value="">Seleccionar responsable de inspección...</option>
+                        {hasLegacyValue && <option value={val}>{val}</option>}
+                        {extintoresResponsables.map((resp) => (
+                          <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
+                            {resp.nombre}
+                            {resp.cargo ? ` — ${resp.cargo}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 );
               }
@@ -684,6 +987,51 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 </div>
               );
             })}
+
+            {/* Fallback photo upload section if sheet has no dedicated image column but No Cumple is selected */}
+            {hasNoCumple && imageHeaders.length === 0 && (
+              <div className="md:col-span-2 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3.5">
+                <label className="flex items-center gap-1.5 font-bold text-red-800">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Evidencia Fotográfica (Hallazgo No Cumple)</span>
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed border-red-300 bg-white">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white font-bold cursor-pointer transition-colors w-fit">
+                    <Camera className="w-4 h-4" />
+                    <span>
+                      {values['Evidencia_No_Cumple']
+                        ? 'Reemplazar Foto / Evidencia'
+                        : 'Tomar o Adjuntar Foto'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handleImageUpload('Evidencia_No_Cumple', e)}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {String(values['Evidencia_No_Cumple'] || '').startsWith('data:image') && (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={values['Evidencia_No_Cumple']}
+                        alt="Evidencia No Cumple"
+                        className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleFieldChange('Evidencia_No_Cumple', '')}
+                        className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Footer actions */}

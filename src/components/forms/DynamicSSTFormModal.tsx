@@ -1,25 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Save,
   Upload,
-  Calendar,
-  Building2,
-  User,
   AlertTriangle,
   FileText,
   Camera,
   Trash2,
   CheckCircle,
   Loader2,
+  Calendar,
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
 import { INITIAL_SEDES, SST_MODULES } from '../../config/constants';
+import { CHECKLIST_STANDARDS } from '../../config/checklistStandards';
 import { CATALOGO_AREAS } from '../../types/epp';
 import { storageService } from '../../services/storageService';
 import { googleDriveService } from '../../services/googleDriveService';
 import { SSTRecord, SSTRecordStatus, EvidenciaArchivo } from '../../types';
+import { EmergencyResponsableSST } from '../../types/emergency';
+import {
+  addOneYearISO,
+  getExtintorRechargeAlert,
+  normalizeCumpleValue,
+} from '../../utils/emergencyHelpers';
 
 interface DynamicSSTFormModalProps {
   isOpen: boolean;
@@ -33,6 +38,9 @@ interface DynamicSSTFormModalProps {
   ) => void;
 }
 
+const EMERGENCY_MODULE_ID = 'd19d30b0';
+const EXTINTORES_SUBMENU_ID = 'sub-em-1';
+
 export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   isOpen,
   onClose,
@@ -41,12 +49,12 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   initialSubMenuId,
   onSaved,
 }) => {
-  const { workers, sedes, supervisores, saveRecord } = useSST();
+  const { workers, supervisores, saveRecord } = useSST();
   const { user, activeSiteId } = useAuth();
 
-  // Find initial module and submodule
   const defaultModule = SST_MODULES.find((m) => m.id === initialMenuId) || SST_MODULES[0];
-  const defaultSub = defaultModule.submenus.find((s) => s.id === initialSubMenuId) || defaultModule.submenus[0];
+  const defaultSub =
+    defaultModule.submenus.find((s) => s.id === initialSubMenuId) || defaultModule.submenus[0];
 
   const [menuId, setMenuId] = useState<string>(defaultModule.id);
   const [subMenuId, setSubMenuId] = useState<string>(defaultSub.id);
@@ -62,11 +70,27 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const [hallazgos, setHallazgos] = useState<string>('');
   const [accionesPropuestas, setAccionesPropuestas] = useState<string>('');
   const [evidencias, setEvidencias] = useState<EvidenciaArchivo[]>([]);
+  const [evaluacionChecklist, setEvaluacionChecklist] = useState<
+    Record<string, 'Cumple' | 'No Cumple'>
+  >({});
+  const [fechaRecarga, setFechaRecarga] = useState<string>('');
+  const [responsableInspeccion, setResponsableInspeccion] = useState<string>('');
+  const [allResponsablesSST, setAllResponsablesSST] = useState<EmergencyResponsableSST[]>(() =>
+    storageService.getEmergencyResponsables()
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  useEffect(() => {
+    const refreshResp = () => setAllResponsablesSST(storageService.getEmergencyResponsables());
+    refreshResp();
+    window.addEventListener('mg-sst-data-change', refreshResp);
+    return () => window.removeEventListener('mg-sst-data-change', refreshResp);
+  }, [isOpen]);
+
   const isAdmin = user?.role === 'admin';
-  const lockedSiteId = !isAdmin && user?.siteId && user.siteId !== 'TODAS' ? user.siteId.trim() : null;
+  const lockedSiteId =
+    !isAdmin && user?.siteId && user.siteId !== 'TODAS' ? user.siteId.trim() : null;
   const scopedSiteId =
     lockedSiteId || (activeSiteId && activeSiteId !== 'TODAS' ? activeSiteId.trim() : '');
 
@@ -74,7 +98,44 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     ? INITIAL_SEDES.filter((s) => s.id.toUpperCase() === scopedSiteId.toUpperCase())
     : INITIAL_SEDES;
 
-  // Sync when editing an existing record
+  const isEmergencyModule = menuId === EMERGENCY_MODULE_ID;
+  const isExtintores = isEmergencyModule && subMenuId === EXTINTORES_SUBMENU_ID;
+  const effectiveLoggedSede = lockedSiteId || sedeId;
+
+  const extintoresResponsables = useMemo(() => {
+    if (!isExtintores) return [];
+    const resolvedTarget = storageService.resolveEmergencySedeCode(effectiveLoggedSede).toUpperCase();
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return allResponsablesSST;
+    }
+    return allResponsablesSST.filter((item) => {
+      const itemSede = storageService
+        .resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '')
+        .toUpperCase();
+      return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
+    });
+  }, [isExtintores, effectiveLoggedSede, allResponsablesSST]);
+
+  const emergencyChecklistItems = useMemo(
+    () => (isEmergencyModule ? CHECKLIST_STANDARDS[subMenuId] || [] : []),
+    [isEmergencyModule, subMenuId]
+  );
+
+  const hasNoCumple = useMemo(
+    () => Object.values(evaluacionChecklist).some((v) => v === 'No Cumple'),
+    [evaluacionChecklist]
+  );
+
+  const fechaProximaRecarga = useMemo(
+    () => (isExtintores ? addOneYearISO(fechaRecarga) : ''),
+    [isExtintores, fechaRecarga]
+  );
+
+  const extintorAlert = useMemo(
+    () => (isExtintores ? getExtintorRechargeAlert(fechaProximaRecarga, fechaRecarga) : null),
+    [isExtintores, fechaProximaRecarga, fechaRecarga]
+  );
+
   useEffect(() => {
     if (recordToEdit) {
       setMenuId(recordToEdit.menuId);
@@ -91,13 +152,27 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       setHallazgos(recordToEdit.hallazgos || '');
       setAccionesPropuestas(recordToEdit.accionesPropuestas || '');
       setEvidencias(recordToEdit.evidencias || []);
+
+      const savedEval = recordToEdit.datosEspecificos?.evaluacionChecklist;
+      if (savedEval && typeof savedEval === 'object') {
+        const normalized: Record<string, 'Cumple' | 'No Cumple'> = {};
+        Object.entries(savedEval).forEach(([k, v]) => {
+          const norm = normalizeCumpleValue(String(v));
+          if (norm) normalized[k] = norm;
+        });
+        setEvaluacionChecklist(normalized);
+      } else {
+        setEvaluacionChecklist({});
+      }
+      setFechaRecarga(String(recordToEdit.datosEspecificos?.fechaRecarga || ''));
+      setResponsableInspeccion(recordToEdit.responsableRegistro || '');
     } else {
-      // New record defaults
       const m = SST_MODULES.find((mod) => mod.id === initialMenuId) || SST_MODULES[0];
       const s = m.submenus.find((sub) => sub.id === initialSubMenuId) || m.submenus[0];
+      const initSede = scopedSiteId || 'MG-MG';
       setMenuId(m.id);
       setSubMenuId(s.id);
-      setSedeId(scopedSiteId || 'MG-MG');
+      setSedeId(initSede);
       setArea('Operaciones');
       setSupervisor('');
       setFecha(new Date().toISOString().split('T')[0]);
@@ -109,25 +184,35 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       setHallazgos('');
       setAccionesPropuestas('');
       setEvidencias([]);
+      setEvaluacionChecklist({});
+      setFechaRecarga('');
+
+      const sedeResp = storageService.getEmergencyResponsablesBySede(lockedSiteId || initSede);
+      if (m.id === EMERGENCY_MODULE_ID && s.id === EXTINTORES_SUBMENU_ID && sedeResp.length > 0) {
+        const matched = sedeResp.find(
+          (r) => r.nombre.trim().toUpperCase() === String(user?.displayName || '').trim().toUpperCase()
+        );
+        setResponsableInspeccion(matched ? matched.nombre : sedeResp.length === 1 ? sedeResp[0].nombre : '');
+      } else {
+        setResponsableInspeccion(user?.displayName || 'Responsable SST');
+      }
     }
     setErrorMsg(null);
-  }, [recordToEdit, initialMenuId, initialSubMenuId, activeSiteId, lockedSiteId, scopedSiteId, isOpen]);
+  }, [recordToEdit, initialMenuId, initialSubMenuId, activeSiteId, lockedSiteId, scopedSiteId, isOpen, user]);
 
-  // Current selected module & submodule config
   const currentModule = SST_MODULES.find((m) => m.id === menuId) || SST_MODULES[0];
-  const currentSub = currentModule.submenus.find((s) => s.id === subMenuId) || currentModule.submenus[0];
+  const currentSub =
+    currentModule.submenus.find((s) => s.id === subMenuId) || currentModule.submenus[0];
 
-  // Auto-fill supervisor when area/sede changes
   useEffect(() => {
-    const matchingSup = supervisores.find((s) => s.sedeId === sedeId && s.area.toLowerCase() === area.toLowerCase());
+    const matchingSup = supervisores.find(
+      (s) => s.sedeId === sedeId && s.area.toLowerCase() === area.toLowerCase()
+    );
     if (matchingSup) {
       setSupervisor(matchingSup.supervisor);
     }
   }, [sedeId, area, supervisores]);
 
-  // Site scope enforced above via lockedSiteId / scopedSiteId
-
-  // Handle worker selection from Master (scoped by sede for non-admin users)
   const handleWorkerChange = (cedula: string) => {
     setCedulaTrabajador(cedula);
     if (!cedula) {
@@ -138,7 +223,8 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     const found = workers.find(
       (w) =>
         w.cedula === cedula &&
-        (!lockedSiteId || String(w.sedeId || '').trim().toUpperCase() === lockedSiteId.trim().toUpperCase())
+        (!lockedSiteId ||
+          String(w.sedeId || '').trim().toUpperCase() === lockedSiteId.trim().toUpperCase())
     );
     if (found) {
       setNombreTrabajador(found.nombre);
@@ -149,7 +235,17 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     }
   };
 
-  // Persist file upload for photographic evidence using compressed Data URL for images
+  const handleChecklistEvalChange = (itemId: string, val: 'Cumple' | 'No Cumple') => {
+    setEvaluacionChecklist((prev) => {
+      const next = { ...prev, [itemId]: val };
+      const nextHasNoCumple = Object.values(next).some((v) => v === 'No Cumple');
+      if (isEmergencyModule && !nextHasNoCumple) {
+        setEvidencias([]);
+      }
+      return next;
+    });
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -218,6 +314,15 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+
+    if (isEmergencyModule && emergencyChecklistItems.length > 0) {
+      const unanswered = emergencyChecklistItems.filter((item) => !evaluacionChecklist[item.id]);
+      if (unanswered.length > 0) {
+        setErrorMsg('Por favor evalúa todos los criterios con Cumple o No Cumple.');
+        return;
+      }
+    }
+
     if (!observaciones.trim()) {
       setErrorMsg('Las observaciones y descripción de la actividad son obligatorias.');
       return;
@@ -228,7 +333,23 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
 
     const correlative = Math.floor(100 + Math.random() * 900);
     const prefix = currentSub.codigo || 'SST';
-    const numeroRegistro = recordToEdit?.numeroRegistro || `${prefix}-${new Date().getFullYear()}-${correlative}`;
+    const numeroRegistro =
+      recordToEdit?.numeroRegistro || `${prefix}-${new Date().getFullYear()}-${correlative}`;
+
+    const finalEvidencias = isEmergencyModule && !hasNoCumple ? [] : evidencias;
+
+    const datosEspecificos = isEmergencyModule
+      ? {
+          ...(recordToEdit?.datosEspecificos || {}),
+          evaluacionChecklist,
+          ...(isExtintores
+            ? {
+                fechaRecarga,
+                fechaProximaRecarga,
+              }
+            : {}),
+        }
+      : recordToEdit?.datosEspecificos;
 
     const newRecord: SSTRecord = {
       id: recordToEdit?.id || 'rec-' + Date.now(),
@@ -244,13 +365,15 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       cedulaTrabajador: cedulaTrabajador || undefined,
       nombreTrabajador: nombreTrabajador || undefined,
       puestoTrabajador: puestoTrabajador || undefined,
-      responsableRegistro: user?.displayName || 'Responsable SST',
+      responsableRegistro:
+        (isExtintores && responsableInspeccion.trim()) || user?.displayName || 'Responsable SST',
       responsableEmail: user?.email || 'sst@mgconsultores.com',
       estado,
       observaciones,
       hallazgos: hallazgos || undefined,
       accionesPropuestas: accionesPropuestas || undefined,
-      evidencias,
+      evidencias: finalEvidencias,
+      datosEspecificos,
       createdAt: recordToEdit?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       createdBy: recordToEdit?.createdBy || user?.email || 'sistema',
@@ -352,7 +475,10 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
               <select
                 id="field-submenu-id"
                 value={subMenuId}
-                onChange={(e) => setSubMenuId(e.target.value)}
+                onChange={(e) => {
+                  setSubMenuId(e.target.value);
+                  setEvaluacionChecklist({});
+                }}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
               >
                 {currentModule.submenus.map((s) => (
@@ -438,6 +564,94 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           </div>
 
+          {/* Extintores Recharge Dates (+1 Year Auto-Calculation) & Responsable Inspección */}
+          {isExtintores && (
+            <div className="space-y-3 rounded-xl border border-orange-200 bg-orange-50/50 p-3.5">
+              {extintoresResponsables.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="field-responsable-ext" className="block font-bold text-[#0A2958]">
+                      Responsable Inspección:
+                    </label>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                      Responsables_SST ({effectiveLoggedSede})
+                    </span>
+                  </div>
+                  <select
+                    id="field-responsable-ext"
+                    value={responsableInspeccion}
+                    onChange={(e) => setResponsableInspeccion(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                  >
+                    <option value="">Seleccionar responsable de inspección...</option>
+                    {responsableInspeccion &&
+                      !extintoresResponsables.some(
+                        (r) =>
+                          r.nombre.trim().toUpperCase() ===
+                          responsableInspeccion.trim().toUpperCase()
+                      ) && <option value={responsableInspeccion}>{responsableInspeccion}</option>}
+                    {extintoresResponsables.map((resp) => (
+                      <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
+                        {resp.nombre}
+                        {resp.cargo ? ` — ${resp.cargo}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="field-fecha-recarga" className="block font-bold text-[#0A2958] mb-1">
+                    Fecha de Recarga:
+                  </label>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      id="field-fecha-recarga"
+                      type="date"
+                      value={fechaRecarga}
+                      onChange={(e) => setFechaRecarga(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="field-fecha-proxima-recarga" className="block font-bold text-[#0A2958]">
+                      Fecha próxima Recarga:
+                    </label>
+                    <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                      Calculada (+1 año)
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      id="field-fecha-proxima-recarga"
+                      type="date"
+                      value={fechaProximaRecarga}
+                      readOnly
+                      className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-bold text-[#0A2958] cursor-not-allowed"
+                    />
+                  </div>
+                  {extintorAlert &&
+                    (extintorAlert.status === 'expired' || extintorAlert.status === 'upcoming') && (
+                      <p
+                        className={`mt-1 text-[10px] font-bold flex items-center gap-1 ${
+                          extintorAlert.status === 'expired' ? 'text-red-600' : 'text-amber-700'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{extintorAlert.label}</span>
+                      </p>
+                    )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Supervisor & Worker Lookup */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -488,7 +702,9 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                   .filter(
                     (w) =>
                       w.estado === 'ACTIVO' &&
-                      (!lockedSiteId || String(w.sedeId || '').trim().toUpperCase() === lockedSiteId.trim().toUpperCase())
+                      (!lockedSiteId ||
+                        String(w.sedeId || '').trim().toUpperCase() ===
+                          lockedSiteId.trim().toUpperCase())
                   )
                   .map((w) => (
                     <option key={w.cedula} value={w.cedula}>
@@ -499,7 +715,6 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           </div>
 
-          {/* Worker preview badge if selected */}
           {cedulaTrabajador && nombreTrabajador && (
             <div className="rounded-lg bg-blue-50 border border-blue-200 p-2.5 flex items-center justify-between text-blue-900">
               <div>
@@ -509,6 +724,61 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
               <span className="text-[10px] font-bold bg-white px-2 py-0.5 rounded border border-blue-200">
                 C.C. {cedulaTrabajador}
               </span>
+            </div>
+          )}
+
+          {/* Emergency Checklist Evaluation: strictly Cumple / No Cumple */}
+          {isEmergencyModule && emergencyChecklistItems.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-[#0A2958]">
+                  Criterios de Evaluación — {currentSub.nombre}
+                </h3>
+                <span className="text-[10px] font-semibold text-slate-500">
+                  Opciones: Cumple / No Cumple
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {emergencyChecklistItems.map((item, idx) => {
+                  const currentVal = evaluacionChecklist[item.id];
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5"
+                    >
+                      <span className="font-medium text-slate-800">
+                        <strong className="text-[#0A2958] mr-1.5">{idx + 1}.</strong>
+                        {item.criterio}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleChecklistEvalChange(item.id, 'Cumple')}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                            currentVal === 'Cumple'
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-emerald-50'
+                          }`}
+                        >
+                          Cumple
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleChecklistEvalChange(item.id, 'No Cumple')}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                            currentVal === 'No Cumple'
+                              ? 'bg-[#E60000] text-white border-[#E60000] shadow-xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-red-50'
+                          }`}
+                        >
+                          No Cumple
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -531,7 +801,9 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
           {/* Hallazgos y Acciones */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="field-hallazgos" className="block font-bold text-slate-700 mb-1">Hallazgos / Desviaciones:</label>
+              <label htmlFor="field-hallazgos" className="block font-bold text-slate-700 mb-1">
+                Hallazgos / Desviaciones:
+              </label>
               <textarea
                 id="field-hallazgos"
                 rows={2}
@@ -542,7 +814,9 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="field-acciones" className="block font-bold text-slate-700 mb-1">Acciones Inmediatas / Propuestas:</label>
+              <label htmlFor="field-acciones" className="block font-bold text-slate-700 mb-1">
+                Acciones Inmediatas / Propuestas:
+              </label>
               <textarea
                 id="field-acciones"
                 rows={2}
@@ -554,46 +828,91 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           </div>
 
-          {/* Evidence Upload */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="font-bold text-slate-700 flex items-center gap-1.5">
-                <Camera className="h-4 w-4 text-[#0A2958]" />
-                <span>Evidencias Fotográficas y Adjuntos:</span>
-              </label>
-              <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-50 font-bold">
-                <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
-                <span>Adjuntar archivo/foto</span>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*,.pdf,.doc,.docx"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {evidencias.length === 0 ? (
-              <p className="text-slate-400 italic py-2">No se han adjuntado evidencias a este registro.</p>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                {evidencias.map((ev) => (
-                  <div key={ev.id} className="relative rounded-lg border border-slate-200 bg-slate-50 p-2 text-center group">
-                    <span className="block truncate text-[11px] font-semibold text-slate-700">{ev.nombre}</span>
-                    <span className="text-[10px] text-slate-600">{ev.tamanoKb || 150} KB</span>
-                    <button
-                      type="button"
-                      onClick={() => removeEvidence(ev.id)}
-                      className="absolute -top-1.5 -right-1.5 rounded-full bg-red-600 p-0.5 text-white shadow-xs hover:bg-red-700"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
+          {/* Evidence Upload: hidden in Inspección Emergencias unless at least one item is No Cumple */}
+          {(!isEmergencyModule || hasNoCumple) && (
+            <div
+              className={
+                isEmergencyModule
+                  ? 'rounded-xl border border-red-200 bg-red-50/40 p-3.5'
+                  : ''
+              }
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  className={`font-bold flex items-center gap-1.5 ${
+                    isEmergencyModule ? 'text-red-800' : 'text-slate-700'
+                  }`}
+                >
+                  <Camera
+                    className={`h-4 w-4 ${
+                      isEmergencyModule ? 'text-red-600' : 'text-[#0A2958]'
+                    }`}
+                  />
+                  <span>
+                    {isEmergencyModule
+                      ? 'Tomar o Adjuntar Foto (Evidencia No Cumple):'
+                      : 'Evidencias Fotográficas y Adjuntos:'}
+                  </span>
+                </label>
+                <label
+                  className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold ${
+                    isEmergencyModule
+                      ? 'bg-[#E60000] text-white hover:bg-red-700'
+                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {isEmergencyModule ? (
+                    <Camera className="h-3.5 w-3.5" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                  )}
+                  <span>{isEmergencyModule ? 'Tomar / Adjuntar Foto' : 'Adjuntar archivo/foto'}</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={isEmergencyModule ? 'image/*' : 'image/*,.pdf,.doc,.docx'}
+                    capture={isEmergencyModule ? 'environment' : undefined}
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
               </div>
-            )}
-          </div>
+
+              {evidencias.length === 0 ? (
+                <p className="text-slate-500 italic py-2">
+                  No se han adjuntado evidencias a este registro.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  {evidencias.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="relative rounded-lg border border-slate-200 bg-white p-2 text-center group"
+                    >
+                      {ev.url.startsWith('data:image') && (
+                        <img
+                          src={ev.url}
+                          alt={ev.nombre}
+                          className="h-14 w-full object-cover rounded mb-1 border border-slate-100"
+                        />
+                      )}
+                      <span className="block truncate text-[11px] font-semibold text-slate-700">
+                        {ev.nombre}
+                      </span>
+                      <span className="text-[10px] text-slate-600">{ev.tamanoKb || 150} KB</span>
+                      <button
+                        type="button"
+                        onClick={() => removeEvidence(ev.id)}
+                        className="absolute -top-1.5 -right-1.5 rounded-full bg-red-600 p-0.5 text-white shadow-xs hover:bg-red-700"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </form>
 
         {/* Footer */}

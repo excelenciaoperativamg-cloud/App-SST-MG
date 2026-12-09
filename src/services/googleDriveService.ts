@@ -721,12 +721,10 @@ export const googleDriveService = {
         storageService.syncSSTRecordsFromRemote(data.sstRecords);
       }
       if (Array.isArray(data.emergencySheets) && data.emergencySheets.length > 0) {
-        const filteredSheets = data.emergencySheets.filter(
-          (s: EmergencySheetData) => s && !storageService.isExcludedEmergencySheet(s.sheetName)
-        );
-        if (filteredSheets.length > 0) {
-          storageService.setEmergencySheets(filteredSheets);
-        }
+        storageService.setEmergencySheets(data.emergencySheets);
+      }
+      if (data.responsablesSST) {
+        this.processResponsablesSSTPayload(data.responsablesSST);
       }
       if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
         const headers = Object.keys(data.usuarios[0]);
@@ -1240,7 +1238,18 @@ export const googleDriveService = {
           (s) => s && !storageService.isExcludedEmergencySheet(s.sheetName)
         );
 
-        storageService.setEmergencySheets(sheets);
+        storageService.setEmergencySheets(rawSheets);
+        if (data.responsablesSST) {
+          this.processResponsablesSSTPayload(data.responsablesSST);
+        } else if (
+          !rawSheets.some((s) => s && storageService.isResponsablesSSTSheetName(s.sheetName)) &&
+          cachedAccessToken
+        ) {
+          await this.fetchResponsablesSSTViaOAuth(
+            data.spreadsheetId ? String(data.spreadsheetId) : undefined
+          ).catch(() => null);
+        }
+
         if (data.spreadsheetId) {
           localStorage.setItem(EMERGENCY_SPREADSHEET_ID_KEY, String(data.spreadsheetId));
         }
@@ -1283,23 +1292,18 @@ export const googleDriveService = {
         );
         if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
         const meta = await metaRes.json();
-        const sheetTitles: string[] = (meta.sheets || [])
-          .map((s: any) => s.properties.title)
-          .filter((title: string) => !storageService.isExcludedEmergencySheet(title));
-        const sheets: EmergencySheetData[] = [];
+        const allTitles: string[] = (meta.sheets || []).map((s: any) => s.properties.title);
+        const sheetTitles: string[] = allTitles.filter(
+          (title: string) => !storageService.isExcludedEmergencySheet(title)
+        );
+        const responsablesTitle = allTitles.find((title: string) =>
+          storageService.isResponsablesSSTSheetName(title)
+        );
 
-        for (const title of sheetTitles) {
-          const valRes = await fetch(
-            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(title)}`,
-            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
-          );
-          if (!valRes.ok) continue;
-          const valData = await valRes.json();
-          const allRows: any[][] = valData.values || [];
-          if (allRows.length === 0) continue;
-
+        const parseOAuthSheet = (title: string, allRows: any[][]): EmergencySheetData | null => {
+          if (allRows.length === 0) return null;
           const headers = allRows[0].map((h) => String(h || '').trim()).filter(Boolean);
-          if (headers.length === 0) continue;
+          if (headers.length === 0) return null;
 
           const suggestionsMap: Record<string, Set<string>> = {};
           headers.forEach((h) => { suggestionsMap[h] = new Set(); });
@@ -1331,12 +1335,41 @@ export const googleDriveService = {
             if (arr.length > 0 && arr.length <= 40) suggestions[h] = arr.sort();
           });
 
-          sheets.push({
+          return {
             sheetName: title,
             headers,
             rows: parsedRows.reverse(),
             suggestions,
-          });
+          };
+        };
+
+        const sheets: EmergencySheetData[] = [];
+
+        for (const title of sheetTitles) {
+          const valRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(title)}`,
+            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+          );
+          if (!valRes.ok) continue;
+          const valData = await valRes.json();
+          const parsedSheet = parseOAuthSheet(title, valData.values || []);
+          if (parsedSheet) sheets.push(parsedSheet);
+        }
+
+        if (responsablesTitle) {
+          const respRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(responsablesTitle)}`,
+            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+          );
+          if (respRes.ok) {
+            const respData = await respRes.json();
+            const parsedRespSheet = parseOAuthSheet(responsablesTitle, respData.values || []);
+            if (parsedRespSheet) {
+              storageService.setEmergencyResponsables(
+                storageService.parseResponsablesSSTFromSheet(parsedRespSheet)
+              );
+            }
+          }
         }
 
         storageService.setEmergencySheets(sheets);
@@ -1366,6 +1399,81 @@ export const googleDriveService = {
       needsConfig: true,
       message: 'Configura la conexión Drive para sincronizar automáticamente los formularios.',
     };
+  },
+
+  processResponsablesSSTPayload(payload: any): void {
+    if (!payload) return;
+    if (Array.isArray(payload)) {
+      const normalized = payload
+        .map((item: any) => ({
+          nombre: String(item?.nombre || item?.responsable || item?.Nombre || '').trim(),
+          sedeId: storageService.resolveEmergencySedeCode(
+            String(item?.sedeId || item?.sede || item?.Sede || '')
+          ),
+          sedeRaw: String(item?.sedeRaw || item?.sede || item?.Sede || '').trim() || undefined,
+          cedula: item?.cedula ? String(item.cedula).trim() : undefined,
+          cargo: item?.cargo ? String(item.cargo).trim() : undefined,
+        }))
+        .filter((x) => x.nombre);
+      storageService.setEmergencyResponsables(normalized);
+      return;
+    }
+    if (payload.headers && payload.rows) {
+      storageService.setEmergencyResponsables(
+        storageService.parseResponsablesSSTFromSheet(payload as EmergencySheetData)
+      );
+    }
+  },
+
+  async fetchResponsablesSSTViaOAuth(explicitFileId?: string): Promise<void> {
+    if (!cachedAccessToken) return;
+    const fileId = explicitFileId || (await this.findEmergencyFileOAuth())?.id;
+    if (!fileId) return;
+
+    const metaRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${fileId}?fields=sheets.properties.title`,
+      { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+    );
+    if (!metaRes.ok) return;
+    const meta = await metaRes.json();
+    const titles: string[] = (meta.sheets || []).map((s: any) => s.properties.title);
+    const respTitle = titles.find((t) => storageService.isResponsablesSSTSheetName(t));
+    if (!respTitle) return;
+
+    const valRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${fileId}/values/${encodeURIComponent(respTitle)}`,
+      { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+    );
+    if (!valRes.ok) return;
+    const valData = await valRes.json();
+    const allRows: any[][] = valData.values || [];
+    if (allRows.length < 2) return;
+    const headers = allRows[0].map((h) => String(h || '').trim()).filter(Boolean);
+    const rows: EmergencySheetRow[] = [];
+    for (let r = 1; r < allRows.length; r++) {
+      const raw = allRows[r] || [];
+      const valuesObj: Record<string, string> = {};
+      let hasAny = false;
+      headers.forEach((h, cIdx) => {
+        const v = raw[cIdx] !== undefined && raw[cIdx] !== null ? String(raw[cIdx]).trim() : '';
+        if (v) hasAny = true;
+        valuesObj[h] = v;
+      });
+      if (hasAny) {
+        rows.push({
+          rowNumber: r + 1,
+          rowId: String(valuesObj[headers[0]] || `ROW-${r + 1}`),
+          values: valuesObj,
+        });
+      }
+    }
+    storageService.setEmergencyResponsables(
+      storageService.parseResponsablesSSTFromSheet({
+        sheetName: respTitle,
+        headers,
+        rows,
+      })
+    );
   },
 
   async saveEmergencyRowToDrive(

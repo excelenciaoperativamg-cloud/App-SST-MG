@@ -14,13 +14,12 @@ export const CHECKLIST_STANDARDS: Record<string, ChecklistItemDef[]> = {
     { id: 'ext-5', criterio: 'Tarjeta de inspección al día y fecha de vencimiento/recarga vigente' },
     { id: 'ext-6', criterio: 'Cilindro sin corrosión, abolladuras o pérdida de pintura' },
   ],
-  // Inspección Emergencias: Botiquines
+  // Inspección Emergencias: Cilindros
   'sub-em-2': [
-    { id: 'bot-1', criterio: 'Insumos vigentes (fechas de caducidad revisadas y al día)' },
-    { id: 'bot-2', criterio: 'Gasas estériles, apósitos y vendas elásticas completos' },
-    { id: 'bot-3', criterio: 'Solución antiséptica y suero fisiológico disponibles' },
-    { id: 'bot-4', criterio: 'Tijeras de trauma, guantes de examen y linterna médica funcionales' },
-    { id: 'bot-5', criterio: 'Gabinete señalizado, limpio y con listado oficial de inventario' },
+    { id: 'cil-1', criterio: 'Cilindros almacenados en posición vertical con cadena o sujeción segura' },
+    { id: 'cil-2', criterio: 'Válvulas, capuchones de protección y manómetros sin fugas ni daños' },
+    { id: 'cil-3', criterio: 'Etiquetado SGA / rombo de seguridad legible y área ventilada' },
+    { id: 'cil-4', criterio: 'Separación adecuada entre gases oxidantes e inflamables' },
   ],
   // Inspección Emergencias: Camillas
   'sub-em-3': [
@@ -29,36 +28,36 @@ export const CHECKLIST_STANDARDS: Record<string, ChecklistItemDef[]> = {
     { id: 'cam-3', criterio: 'Inmovilizadores laterales de cráneo y collarín cervical disponibles' },
     { id: 'cam-4', criterio: 'Ubicación señalizada, soporte seguro y libre de obstáculos' },
   ],
-  // Inspección Emergencias: Gabinetes contra incendio
+  // Inspección Emergencias: Kit Derrames
   'sub-em-4': [
-    { id: 'gab-1', criterio: 'Manguera contra incendios plegada correctamente sin humedad ni moho' },
-    { id: 'gab-2', criterio: 'Válvula de globo y boquilla reguladora operativas sin fuga' },
-    { id: 'gab-3', criterio: 'Llave spanner y hacha presentes en su soporte' },
-    { id: 'gab-4', criterio: 'Puerta con vidrio o acrílico señalizado y de fácil apertura' },
+    { id: 'kit-1', criterio: 'Paños y cordones absorbentes completos, secos y en buen estado' },
+    { id: 'kit-2', criterio: 'Elementos de protección (guantes nitrilo, gafas, respirador, traje) completos' },
+    { id: 'kit-3', criterio: 'Pala antichispa, bolsas rojas para residuos peligrosos y cinta disponibles' },
+    { id: 'kit-4', criterio: 'Contenedor señalizado, limpio, sellado y de fácil acceso' },
   ],
-  // Inspección Emergencias: Alarma
+  // Inspección Emergencias: Sensores de humo
   'sub-em-5': [
-    { id: 'ala-1', criterio: 'Pulsadores o estaciones manuales de alarma señalizadas y accesibles' },
-    { id: 'ala-2', criterio: 'Sirenas y estroboscopios visuales audibles y operacionales' },
-    { id: 'ala-3', criterio: 'Panel principal sin luces de avería ni baterías descargadas' },
-  ],
-  // Inspección Emergencias: Señalización
-  'sub-em-6': [
-    { id: 'sen-1', criterio: 'Rutas de evacuación y salidas señalizadas con material fotoluminiscente' },
-    { id: 'sen-2', criterio: 'Señales de advertencia de riesgos específicos (eléctrico, químicos, alturas)' },
-    { id: 'sen-3', criterio: 'Señales de obligatoriedad de uso de EPP instaladas en puestos' },
-  ],
-  // Inspección Emergencias: Salidas de emergencia
-  'sub-em-7': [
-    { id: 'sal-1', criterio: 'Puertas de evacuación libres de candados o cerrojos no permitidos' },
-    { id: 'sal-2', criterio: 'Barra antipánico operativa con apertura hacia afuera' },
-    { id: 'sal-3', criterio: 'Pasillos y escaleras libres de cajas, cables o materiales' },
-  ],
-  // Inspección Emergencias: Detectores de humo
-  'sub-em-8': [
     { id: 'det-1', criterio: 'Sensor limpio, sin capas de polvo, suciedad o pintura' },
-    { id: 'det-2', criterio: 'Luz LED de monitoreo destellando en estado normal' },
-    { id: 'det-3', criterio: 'Área de cobertura despejada sin tabiques que impidan el flujo de humo' },
+    { id: 'det-2', criterio: 'Luz LED de monitoreo destellando en estado normal / batería operativa' },
+    { id: 'det-3', criterio: 'Área de cobertura despejada sin obstáculos que impidan el flujo de humo' },
+  ],
+  // Inspección Emergencias: Lámpara Emergencia
+  'sub-em-6': [
+    { id: 'lam-1', criterio: 'Prueba de encendido automático al desconectar energía eléctrica operativa' },
+    { id: 'lam-2', criterio: 'Autonomía de batería y carga eléctrica suficientes (LED indicador activo)' },
+    { id: 'lam-3', criterio: 'Focos, carcasa y fijación en pared limpios y sin deterioro' },
+  ],
+  // Inspección Emergencias: Lava Ojos
+  'sub-em-7': [
+    { id: 'lav-1', criterio: 'Presión y flujo de agua continuo y limpio al accionar válvula de apertura' },
+    { id: 'lav-2', criterio: 'Tapas protectoras de boquillas limpias, completas y sin obstrucciones' },
+    { id: 'lav-3', criterio: 'Acceso despejado, señalización visible y drenaje en buen estado' },
+  ],
+  // Inspección Emergencias: Kit rescate acuático
+  'sub-em-8': [
+    { id: 'acq-1', criterio: 'Aro salvavidas y chalecos flotadores íntegros sin rasgaduras ni humedad excesiva' },
+    { id: 'acq-2', criterio: 'Cuerda de rescate flotante completa, desenredada y en buen estado' },
+    { id: 'acq-3', criterio: 'Pértiga / gancho de rescate, señalización y soporte limpios y accesibles' },
   ],
   // PESV - Inspección Preoperacional de Vehículos
   'sub-pesv-1': [

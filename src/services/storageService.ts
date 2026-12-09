@@ -19,7 +19,11 @@ import {
   getAnioFecha,
   EPPDeliveryRecord,
 } from '../types/epp';
-import { EmergencySheetData, EmergencySheetRow } from '../types/emergency';
+import {
+  EmergencySheetData,
+  EmergencySheetRow,
+  EmergencyResponsableSST,
+} from '../types/emergency';
 import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
@@ -43,6 +47,7 @@ const KEYS = {
   ARL: 'mg_sst_arl',
   IMPORT_HISTORY: 'mg_sst_import_history',
   EMERGENCY_SHEETS: 'mg_sst_emergency_sheets_v1',
+  EMERGENCY_RESPONSABLES: 'mg_sst_emergency_responsables_v1',
 };
 
 // Initial sample seed workers from sheet Maestro of App_SST MG
@@ -1615,6 +1620,183 @@ export const storageService = {
     }
   },
 
+  isResponsablesSSTSheetName(sheetName: string): boolean {
+    const norm = String(sheetName || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    return norm === 'responsables sst' || norm === 'responsable sst';
+  },
+
+  resolveEmergencySedeCode(rawSede: string): string {
+    const clean = String(rawSede || '').trim();
+    if (!clean) return '';
+    const upper = clean
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    if (upper === 'TODAS' || upper === 'ALL' || upper === 'GENERAL') {
+      return 'TODAS';
+    }
+    const sedes = this.getSedes();
+    const matched = sedes.find((s) => {
+      const sId = s.id.toUpperCase();
+      const sCod = s.codigo.toUpperCase();
+      const sShort = sCod.includes('-') ? sCod.split('-').pop() || '' : sCod;
+      const sNom = s.nombre
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return (
+        sId === upper ||
+        sCod === upper ||
+        (sShort && sShort === upper) ||
+        upper.startsWith(`${sCod} `) ||
+        upper.startsWith(`${sCod}-`) ||
+        upper.startsWith(`${sCod}—`) ||
+        sNom === upper ||
+        sNom.includes(upper)
+      );
+    });
+    return matched ? matched.id : clean;
+  },
+
+  parseResponsablesSSTFromSheet(sheet: EmergencySheetData): EmergencyResponsableSST[] {
+    if (!sheet || !Array.isArray(sheet.headers) || !Array.isArray(sheet.rows)) return [];
+    const normH = (h: string) =>
+      String(h || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const sedeHeader =
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        return nh === 'sede' || nh === 'sede id' || nh === 'id sede' || nh === 'codigo sede' || nh.includes('sede');
+      }) || '';
+
+    const cedulaHeader =
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        return nh.includes('cedula') || nh.includes('documento') || nh.includes('identificacion');
+      }) || '';
+
+    const cargoHeader =
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        return nh.includes('cargo') || nh.includes('puesto') || nh.includes('labor') || nh === 'rol';
+      }) || '';
+
+    const estadoHeader =
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        return nh === 'estado' || nh === 'activo' || nh === 'vigente';
+      }) || '';
+
+    const nameHeader =
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        if (nh.includes('sede') || nh.includes('cedula') || nh.includes('cargo') || nh === 'estado' || nh === 'activo') {
+          return false;
+        }
+        return (
+          nh.includes('responsable') ||
+          nh.includes('nombre') ||
+          nh.includes('inspector') ||
+          nh.includes('encargado') ||
+          nh.includes('sst')
+        );
+      }) ||
+      sheet.headers.find((h) => {
+        const nh = normH(h);
+        return (
+          h !== sedeHeader &&
+          h !== cedulaHeader &&
+          h !== cargoHeader &&
+          h !== estadoHeader &&
+          nh !== 'id'
+        );
+      }) ||
+      '';
+
+    if (!nameHeader) return [];
+
+    const parsed: EmergencyResponsableSST[] = [];
+    const seen = new Set<string>();
+
+    // Keep spreadsheet row order (sheet.rows is reversed on sync, so restore top-to-bottom order)
+    const orderedRows = [...sheet.rows].sort(
+      (a, b) => (a.rowNumber || 0) - (b.rowNumber || 0)
+    );
+
+    orderedRows.forEach((row) => {
+      const nombre = String(row.values?.[nameHeader] || '').trim();
+      if (!nombre) return;
+
+      const estadoRaw = estadoHeader ? String(row.values?.[estadoHeader] || '').trim() : '';
+      const estadoUpper = estadoRaw.toUpperCase();
+      if (
+        estadoUpper === 'INACTIVO' ||
+        estadoUpper === 'INACTIVA' ||
+        estadoUpper === 'NO' ||
+        estadoUpper === 'FALSE' ||
+        estadoUpper === '0'
+      ) {
+        return;
+      }
+
+      const sedeRaw = sedeHeader ? String(row.values?.[sedeHeader] || '').trim() : '';
+      const sedeId = sedeRaw ? this.resolveEmergencySedeCode(sedeRaw) : 'TODAS';
+      const dedupeKey = `${nombre.toUpperCase()}::${sedeId.toUpperCase()}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+
+      parsed.push({
+        nombre,
+        sedeId,
+        sedeRaw: sedeRaw || undefined,
+        cedula: cedulaHeader ? String(row.values?.[cedulaHeader] || '').trim() || undefined : undefined,
+        cargo: cargoHeader ? String(row.values?.[cargoHeader] || '').trim() || undefined : undefined,
+        estado: estadoRaw || undefined,
+      });
+    });
+
+    return parsed;
+  },
+
+  getEmergencyResponsables(): EmergencyResponsableSST[] {
+    try {
+      const stored = localStorage.getItem(KEYS.EMERGENCY_RESPONSABLES);
+      const parsed = stored ? JSON.parse(stored) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  setEmergencyResponsables(items: EmergencyResponsableSST[]) {
+    if (!Array.isArray(items)) return;
+    this.safeSetItem(KEYS.EMERGENCY_RESPONSABLES, JSON.stringify(items));
+    this.notify();
+  },
+
+  getEmergencyResponsablesBySede(sedeId?: string): EmergencyResponsableSST[] {
+    const all = this.getEmergencyResponsables();
+    const resolvedTarget = sedeId ? this.resolveEmergencySedeCode(sedeId).toUpperCase() : '';
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return all;
+    }
+    return all.filter((item) => {
+      const itemSede = this.resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '').toUpperCase();
+      return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
+    });
+  },
+
   // ---------------- INSPECCIÓN EMERGENCIAS (DRIVE SHEETS DINÁMICOS) ----------------
   isExcludedEmergencySheet(sheetName: string): boolean {
     const norm = String(sheetName || '')
@@ -1650,6 +1832,11 @@ export const storageService = {
 
   setEmergencySheets(sheets: EmergencySheetData[]) {
     if (!Array.isArray(sheets)) return;
+    const respSheet = sheets.find((s) => s && this.isResponsablesSSTSheetName(s.sheetName));
+    if (respSheet) {
+      const parsedResp = this.parseResponsablesSSTFromSheet(respSheet);
+      this.safeSetItem(KEYS.EMERGENCY_RESPONSABLES, JSON.stringify(parsedResp));
+    }
     const filtered = sheets.filter((s) => s && !this.isExcludedEmergencySheet(s.sheetName));
     this.saveEmergencySheetsWithQuotaFallback(filtered);
     this.notify();

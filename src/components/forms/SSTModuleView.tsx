@@ -25,6 +25,14 @@ import { DynamicSSTFormModal } from './DynamicSSTFormModal';
 import { EmergencyDriveConnectionModal } from '../emergency/EmergencyDriveConnectionModal';
 import { EmergencySheetFormModal } from '../emergency/EmergencySheetFormModal';
 import { AppsScriptConnectionModal } from '../epp/AppsScriptConnectionModal';
+import {
+  isExtintoresSheetName,
+  isFechaRecargaHeader,
+  isFechaProximaRecargaHeader,
+  getExtintorRechargeAlert,
+  addOneYearISO,
+  ExtintorRechargeAlert,
+} from '../../utils/emergencyHelpers';
 
 interface SSTModuleViewProps {
   moduleId: string;
@@ -115,6 +123,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       : user?.siteId || 'TODAS';
   const [selectedEstado, setSelectedEstado] = useState<string>('TODOS');
   const [viewMode, setViewMode] = useState<'table' | 'submodule_cards'>('table');
+  const [onlyRechargeAlerts, setOnlyRechargeAlerts] = useState(false);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [recordToEdit, setRecordToEdit] = useState<SSTRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -354,6 +363,86 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
     [linkedSheet]
   );
 
+  const isExtintoresTab =
+    isEmergencyModule &&
+    (activeTab?.id === 'sub-em-1' ||
+      (linkedSheet ? isExtintoresSheetName(linkedSheet.sheetName) : false) ||
+      normalizeSheetKey(activeTab?.nombre || '').includes('extintor'));
+
+  const extintorDateHeaders = useMemo(() => {
+    if (!linkedSheet || !isExtintoresTab) {
+      return { recargaHeader: '', proximaHeader: '' };
+    }
+    return {
+      recargaHeader: linkedSheet.headers.find((h) => isFechaRecargaHeader(h)) || '',
+      proximaHeader: linkedSheet.headers.find((h) => isFechaProximaRecargaHeader(h)) || '',
+    };
+  }, [linkedSheet, isExtintoresTab]);
+
+  const getRowRechargeAlert = useCallback(
+    (row: EmergencySheetRow): ExtintorRechargeAlert => {
+      if (!isExtintoresTab) {
+        return { status: 'none', daysRemaining: null, nextDateISO: '', label: '' };
+      }
+      const proximaVal = extintorDateHeaders.proximaHeader
+        ? row.values[extintorDateHeaders.proximaHeader]
+        : '';
+      const recargaVal = extintorDateHeaders.recargaHeader
+        ? row.values[extintorDateHeaders.recargaHeader]
+        : '';
+      return getExtintorRechargeAlert(proximaVal, recargaVal);
+    },
+    [isExtintoresTab, extintorDateHeaders]
+  );
+
+  const extintorAlertSummary = useMemo(() => {
+    if (!isExtintoresTab) return { expired: 0, upcoming: 0 };
+    if (linkedSheet) {
+      let expired = 0;
+      let upcoming = 0;
+      filteredEmergencyRows.forEach((row) => {
+        const alert = getRowRechargeAlert(row);
+        if (alert.status === 'expired') expired += 1;
+        else if (alert.status === 'upcoming') upcoming += 1;
+      });
+      return { expired, upcoming };
+    }
+    let expired = 0;
+    let upcoming = 0;
+    filteredRecords.forEach((rec) => {
+      const alert = getExtintorRechargeAlert(
+        rec.datosEspecificos?.fechaProximaRecarga,
+        rec.datosEspecificos?.fechaRecarga
+      );
+      if (alert.status === 'expired') expired += 1;
+      else if (alert.status === 'upcoming') upcoming += 1;
+    });
+    return { expired, upcoming };
+  }, [isExtintoresTab, linkedSheet, filteredEmergencyRows, filteredRecords, getRowRechargeAlert]);
+
+  const displayedEmergencyRows = useMemo(() => {
+    if (!isExtintoresTab || !onlyRechargeAlerts) return filteredEmergencyRows;
+    return filteredEmergencyRows.filter((row) => {
+      const st = getRowRechargeAlert(row).status;
+      return st === 'expired' || st === 'upcoming';
+    });
+  }, [isExtintoresTab, onlyRechargeAlerts, filteredEmergencyRows, getRowRechargeAlert]);
+
+  const displayedFallbackRecords = useMemo(() => {
+    if (!isExtintoresTab || !onlyRechargeAlerts) return filteredRecords;
+    return filteredRecords.filter((rec) => {
+      const st = getExtintorRechargeAlert(
+        rec.datosEspecificos?.fechaProximaRecarga,
+        rec.datosEspecificos?.fechaRecarga
+      ).status;
+      return st === 'expired' || st === 'upcoming';
+    });
+  }, [isExtintoresTab, onlyRechargeAlerts, filteredRecords]);
+
+  useEffect(() => {
+    setOnlyRechargeAlerts(false);
+  }, [activeTab?.id]);
+
   const handleCreateNew = (targetTab = activeTab) => {
     if (isEmergencyModule && targetTab?.linkedSheet) {
       setEmergencyRowToEdit(null);
@@ -439,11 +528,56 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
     }
   };
 
-  const renderEmergencyCell = (header: string, val: string) => {
+  const renderRechargeBadge = (alert: ExtintorRechargeAlert) => {
+    if (alert.status === 'expired') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 border border-red-300 text-red-800 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap">
+          <AlertTriangle className="h-3 w-3 text-red-600 shrink-0" />
+          <span>{alert.label}</span>
+        </span>
+      );
+    }
+    if (alert.status === 'upcoming') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap">
+          <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
+          <span>{alert.label}</span>
+        </span>
+      );
+    }
+    if (alert.status === 'ok') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap">
+          <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
+          <span>{alert.label}</span>
+        </span>
+      );
+    }
+    return <span className="text-slate-400 text-[10px]">Sin fecha</span>;
+  };
+
+  const renderEmergencyCell = (header: string, val: string, row?: EmergencySheetRow) => {
     const clean = String(val || '').trim();
+    const nh = normalizeSheetKey(header);
+
+    if (isExtintoresTab && isFechaProximaRecargaHeader(header)) {
+      const recargaRaw =
+        row && extintorDateHeaders.recargaHeader
+          ? row.values[extintorDateHeaders.recargaHeader]
+          : '';
+      const alert = getExtintorRechargeAlert(clean, recargaRaw);
+      const displayDate = clean || addOneYearISO(recargaRaw);
+      if (!displayDate) return <span className="text-slate-300">—</span>;
+      return (
+        <div className="flex flex-col gap-1">
+          <span className="font-semibold text-slate-800">{displayDate}</span>
+          {(alert.status === 'expired' || alert.status === 'upcoming') && renderRechargeBadge(alert)}
+        </div>
+      );
+    }
+
     if (!clean) return <span className="text-slate-300">—</span>;
 
-    const nh = normalizeSheetKey(header);
     if (clean.startsWith('data:image') || clean.includes('Inspeccion_Emergencias_Images/')) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-bold text-blue-700">
@@ -863,6 +997,53 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
             </div>
           </div>
 
+          {/* Extintores Recharge Alert Summary Banner */}
+          {isExtintoresTab && (extintorAlertSummary.expired > 0 || extintorAlertSummary.upcoming > 0) && (
+            <div
+              className={`rounded-xl border p-3.5 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                extintorAlertSummary.expired > 0
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-950'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle
+                  className={`h-5 w-5 shrink-0 ${
+                    extintorAlertSummary.expired > 0 ? 'text-red-600' : 'text-amber-600'
+                  }`}
+                />
+                <div>
+                  <p className="font-bold">
+                    Alerta de Recarga de Extintores
+                  </p>
+                  <p className="text-[11px]">
+                    {extintorAlertSummary.expired > 0 && (
+                      <span className="font-bold text-red-700 mr-2">
+                        {extintorAlertSummary.expired} vencido(s).
+                      </span>
+                    )}
+                    {extintorAlertSummary.upcoming > 0 && (
+                      <span className="font-bold text-amber-800">
+                        {extintorAlertSummary.upcoming} próximo(s) a recargar (≤ 30 días).
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOnlyRechargeAlerts((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                  onlyRechargeAlerts
+                    ? 'bg-[#0A2958] text-white border-[#0A2958]'
+                    : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {onlyRechargeAlerts ? 'Ver todos los extintores' : 'Filtrar solo alertas de recarga'}
+              </button>
+            </div>
+          )}
+
           {/* Dynamic Drive Table when sheet is linked */}
           {linkedSheet ? (
             <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
@@ -873,6 +1054,11 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                 >
                   <thead className="bg-[#0A2958] text-white font-bold uppercase text-[10px] tracking-wider sticky top-0 z-10">
                     <tr>
+                      {isExtintoresTab && (
+                        <th scope="col" className="px-3.5 py-3 whitespace-nowrap">
+                          Alerta Recarga
+                        </th>
+                      )}
                       {visibleEmergencyHeaders.map((h) => (
                         <th key={h} scope="col" className="px-3.5 py-3 whitespace-nowrap">
                           {h}
@@ -886,64 +1072,87 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredEmergencyRows.length === 0 ? (
+                    {displayedEmergencyRows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={visibleEmergencyHeaders.length + (canEdit() || canAdmin() ? 1 : 0)}
+                          colSpan={
+                            visibleEmergencyHeaders.length +
+                            (isExtintoresTab ? 1 : 0) +
+                            (canEdit() || canAdmin() ? 1 : 0)
+                          }
                           className="p-8 text-center text-slate-500"
                         >
                           <FileSpreadsheet className="mx-auto h-10 w-10 text-slate-300 mb-2" />
                           <p className="font-semibold text-slate-700">
-                            No hay registros en la hoja "{linkedSheet.sheetName}".
+                            {onlyRechargeAlerts
+                              ? 'No hay extintores próximos a recargar o vencidos.'
+                              : `No hay registros en la hoja "${linkedSheet.sheetName}".`}
                           </p>
                           <p className="text-xs text-slate-600 mt-0.5">
-                            Haz clic en "Nuevo Registro en {activeTab?.nombre}" para guardar directamente en esta hoja.
+                            {onlyRechargeAlerts
+                              ? 'Desactiva el filtro de alertas para ver todos los registros.'
+                              : `Haz clic en "Nuevo Registro en ${activeTab?.nombre}" para guardar directamente en esta hoja.`}
                           </p>
                         </td>
                       </tr>
                     ) : (
-                      filteredEmergencyRows.map((row, rIdx) => (
-                        <tr
-                          key={`${row.rowId}-${row.rowNumber || rIdx}`}
-                          className="hover:bg-slate-50/80 transition-colors"
-                        >
-                          {visibleEmergencyHeaders.map((h) => (
-                            <td
-                              key={`${rIdx}-${h}`}
-                              className="px-3.5 py-3 max-w-[220px] truncate"
-                              title={row.values[h] || ''}
-                            >
-                              {renderEmergencyCell(h, row.values[h] || '')}
-                            </td>
-                          ))}
+                      displayedEmergencyRows.map((row, rIdx) => {
+                        const rowAlert = getRowRechargeAlert(row);
+                        const rowBgClass =
+                          rowAlert.status === 'expired'
+                            ? 'bg-red-50/50 hover:bg-red-50/80'
+                            : rowAlert.status === 'upcoming'
+                            ? 'bg-amber-50/60 hover:bg-amber-50/90'
+                            : 'hover:bg-slate-50/80';
 
-                          {(canEdit() || canAdmin()) && (
-                            <td className="px-3.5 py-3 text-right whitespace-nowrap space-x-1 sticky right-0 bg-white/95">
-                              {canEdit() && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditEmergencyRow(row)}
-                                  title="Editar registro en Drive"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                  <span>Editar</span>
-                                </button>
-                              )}
-                              {canAdmin() && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteEmergencyRow(row)}
-                                  title="Eliminar registro de la hoja (Solo Admin)"
-                                  className="inline-flex items-center rounded-lg border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-                      ))
+                        return (
+                          <tr
+                            key={`${row.rowId}-${row.rowNumber || rIdx}`}
+                            className={`${rowBgClass} transition-colors`}
+                          >
+                            {isExtintoresTab && (
+                              <td className="px-3.5 py-3 whitespace-nowrap">
+                                {renderRechargeBadge(rowAlert)}
+                              </td>
+                            )}
+                            {visibleEmergencyHeaders.map((h) => (
+                              <td
+                                key={`${rIdx}-${h}`}
+                                className="px-3.5 py-3 max-w-[220px] truncate"
+                                title={row.values[h] || ''}
+                              >
+                                {renderEmergencyCell(h, row.values[h] || '', row)}
+                              </td>
+                            ))}
+
+                            {(canEdit() || canAdmin()) && (
+                              <td className="px-3.5 py-3 text-right whitespace-nowrap space-x-1 sticky right-0 bg-white/95">
+                                {canEdit() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditEmergencyRow(row)}
+                                    title="Editar registro en Drive"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                    <span>Editar</span>
+                                  </button>
+                                )}
+                                {canAdmin() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteEmergencyRow(row)}
+                                    title="Eliminar registro de la hoja (Solo Admin)"
+                                    className="inline-flex items-center rounded-lg border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -960,6 +1169,9 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px] tracking-wider sticky top-0 z-10">
                     <tr>
                       <th scope="col" className="px-4 py-3">Fecha</th>
+                      {isExtintoresTab && (
+                        <th scope="col" className="px-4 py-3">Próxima Recarga / Alerta</th>
+                      )}
                       <th scope="col" className="px-4 py-3">Sede & Área</th>
                       <th scope="col" className="px-4 py-3">Trabajador / Sujeto</th>
                       <th scope="col" className="px-4 py-3">Observaciones / Hallazgo</th>
@@ -968,24 +1180,54 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredRecords.length === 0 ? (
+                    {displayedFallbackRecords.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-8 text-center text-slate-500">
+                        <td colSpan={isExtintoresTab ? 7 : 6} className="p-8 text-center text-slate-500">
                           <FileText className="mx-auto h-10 w-10 text-slate-300 mb-2" />
                           <p className="font-semibold text-slate-700">
-                            No hay registros en {activeTab?.nombre}.
+                            {onlyRechargeAlerts
+                              ? 'No hay extintores próximos a recargar o vencidos.'
+                              : `No hay registros en ${activeTab?.nombre}.`}
                           </p>
                           <p className="text-xs text-slate-600 mt-0.5">
-                            Haz clic en "Nuevo Registro" para diligenciar el formato.
+                            {onlyRechargeAlerts
+                              ? 'Desactiva el filtro de alertas para ver todos los registros.'
+                              : 'Haz clic en "Nuevo Registro" para diligenciar el formato.'}
                           </p>
                         </td>
                       </tr>
                     ) : (
-                      filteredRecords.map((rec) => (
-                        <tr key={rec.id} className="hover:bg-slate-50/80 transition-colors">
+                      displayedFallbackRecords.map((rec) => {
+                        const recAlert = isExtintoresTab
+                          ? getExtintorRechargeAlert(
+                              rec.datosEspecificos?.fechaProximaRecarga,
+                              rec.datosEspecificos?.fechaRecarga
+                            )
+                          : null;
+                        const recRowBg =
+                          recAlert?.status === 'expired'
+                            ? 'bg-red-50/50 hover:bg-red-50/80'
+                            : recAlert?.status === 'upcoming'
+                            ? 'bg-amber-50/60 hover:bg-amber-50/90'
+                            : 'hover:bg-slate-50/80';
+
+                        return (
+                        <tr key={rec.id} className={`${recRowBg} transition-colors`}>
                           <td className="px-4 py-3 text-slate-700 font-semibold whitespace-nowrap">
                             {rec.fecha}
                           </td>
+                          {isExtintoresTab && (
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <div className="flex flex-col gap-1">
+                                {recAlert?.nextDateISO && (
+                                  <span className="font-semibold text-slate-800">
+                                    {recAlert.nextDateISO}
+                                  </span>
+                                )}
+                                {recAlert && renderRechargeBadge(recAlert)}
+                              </div>
+                            </td>
+                          )}
                           <td className="px-4 py-3">
                             <span className="font-bold text-[#0A2958] bg-slate-100 px-1.5 py-0.5 rounded mr-1">
                               {rec.sedeId}
@@ -1054,7 +1296,8 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                             )}
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

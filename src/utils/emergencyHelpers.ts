@@ -1,0 +1,408 @@
+/**
+ * Shared helpers for Inspección Emergencias (Cumple / No Cumple, Extintores recharge, hidden Año/Mes).
+ */
+
+export const normalizeEmergencyHeader = (text: string): string =>
+  String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+export const isEmergencyIdHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  return (
+    n === 'id' ||
+    n.startsWith('id ') ||
+    n.endsWith(' id') ||
+    n === 'idregistro' ||
+    n === 'n registro' ||
+    n === 'nro registro'
+  );
+};
+
+export const isYearOrMonthHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  return n === 'ano' || n === 'año' || n === 'mes';
+};
+
+export const isExtintoresSheetName = (name: string): boolean =>
+  normalizeEmergencyHeader(name).includes('extintor');
+
+export const isFechaRecargaHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  if (!n.includes('recarga')) return false;
+  if (
+    n.includes('proxima') ||
+    n.includes('proximo') ||
+    n.includes('siguiente') ||
+    n.includes('prox') ||
+    n.includes('vencimiento')
+  ) {
+    return false;
+  }
+  return n.includes('fecha') || n.includes('ultima') || n === 'recarga';
+};
+
+export const isFechaProximaRecargaHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  if (
+    n.includes('recarga') &&
+    (n.includes('proxima') ||
+      n.includes('proximo') ||
+      n.includes('siguiente') ||
+      n.includes('prox') ||
+      n.includes('vencimiento'))
+  ) {
+    return true;
+  }
+  if (n.includes('proxima') && (n.includes('fecha') || n.includes('recarga'))) {
+    return true;
+  }
+  return false;
+};
+
+export const isEmergencyDateHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  if (isFechaRecargaHeader(header) || isFechaProximaRecargaHeader(header)) {
+    return true;
+  }
+  return n.includes('fecha') || n.startsWith('vencimiento') || n.startsWith('proxima');
+};
+
+export const parseCalendarDateParts = (
+  val: string | undefined
+): { year: number; month: number; day: number } | null => {
+  const str = String(val || '').trim();
+  if (!str) return null;
+
+  const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  const dmy = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  return null;
+};
+
+export const toISODateString = (parts: {
+  year: number;
+  month: number;
+  day: number;
+}): string => {
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(
+    parts.day
+  ).padStart(2, '0')}`;
+};
+
+/**
+ * Computes exactly +1 calendar year from a date string (handles leap day Feb 29 -> Feb 28).
+ */
+export const addOneYearISO = (dateVal: string | undefined): string => {
+  const parts = parseCalendarDateParts(dateVal);
+  if (!parts) return '';
+  const nextYear = parts.year + 1;
+  let nextDay = parts.day;
+  const check = new Date(nextYear, parts.month - 1, nextDay);
+  if (check.getMonth() !== parts.month - 1) {
+    nextDay = 28;
+  }
+  return toISODateString({ year: nextYear, month: parts.month, day: nextDay });
+};
+
+export interface ExtintorRechargeAlert {
+  status: 'expired' | 'upcoming' | 'ok' | 'none';
+  daysRemaining: number | null;
+  nextDateISO: string;
+  label: string;
+}
+
+export const EXTINTOR_RECHARGE_ALERT_DAYS = 30;
+
+export const getExtintorRechargeAlert = (
+  fechaProximaRecarga?: string,
+  fechaRecarga?: string
+): ExtintorRechargeAlert => {
+  const nextParts =
+    parseCalendarDateParts(fechaProximaRecarga) ||
+    parseCalendarDateParts(addOneYearISO(fechaRecarga));
+
+  if (!nextParts) {
+    return { status: 'none', daysRemaining: null, nextDateISO: '', label: '' };
+  }
+
+  const nextDateISO = toISODateString(nextParts);
+  const now = new Date();
+  const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetMs = new Date(nextParts.year, nextParts.month - 1, nextParts.day).getTime();
+  const daysRemaining = Math.round((targetMs - todayMs) / (1000 * 60 * 60 * 24));
+
+  if (daysRemaining < 0) {
+    return {
+      status: 'expired',
+      daysRemaining,
+      nextDateISO,
+      label: `Recarga vencida (${Math.abs(daysRemaining)} d)`,
+    };
+  }
+
+  if (daysRemaining <= EXTINTOR_RECHARGE_ALERT_DAYS) {
+    return {
+      status: 'upcoming',
+      daysRemaining,
+      nextDateISO,
+      label:
+        daysRemaining === 0
+          ? 'Recargar hoy'
+          : `Próxima recarga (${daysRemaining} d)`,
+    };
+  }
+
+  return {
+    status: 'ok',
+    daysRemaining,
+    nextDateISO,
+    label: 'Vigente',
+  };
+};
+
+const CUMPLE_TOKENS = new Set([
+  'CUMPLE',
+  'BUENO',
+  'SI',
+  'SÍ',
+  'OPTIMO',
+  'ÓPTIMO',
+  'OPERATIVO',
+  'APROBADO',
+  'OK',
+]);
+
+const NO_CUMPLE_TOKENS = new Set([
+  'NO CUMPLE',
+  'NO',
+  'MALO',
+  'DEFICIENTE',
+  'CRITICO',
+  'CRÍTICO',
+  'NO OPERATIVO',
+  'RECHAZADO',
+  'REGULAR',
+]);
+
+export const normalizeCumpleValue = (
+  raw: string | undefined
+): 'Cumple' | 'No Cumple' | '' => {
+  const upper = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  if (!upper) return '';
+  if (CUMPLE_TOKENS.has(upper)) return 'Cumple';
+  if (NO_CUMPLE_TOKENS.has(upper)) return 'No Cumple';
+  return '';
+};
+
+export const isNoCumpleValue = (raw: string | undefined): boolean =>
+  normalizeCumpleValue(raw) === 'No Cumple';
+
+const EVALUATION_SUGGESTION_TOKENS = new Set([
+  'BUENO',
+  'REGULAR',
+  'MALO',
+  'SI',
+  'SÍ',
+  'NO',
+  'CUMPLE',
+  'NO CUMPLE',
+  'OPTIMO',
+  'ÓPTIMO',
+  'DEFICIENTE',
+  'OPERATIVO',
+  'NO OPERATIVO',
+  'APROBADO',
+  'RECHAZADO',
+  'N/A',
+  'NA',
+]);
+
+const EVALUATION_KEYWORDS = [
+  'estado',
+  'condicion',
+  'presion',
+  'manometro',
+  'manguera',
+  'boquilla',
+  'corneta',
+  'tobera',
+  'cilindro',
+  'pintura',
+  'corrosion',
+  'soporte',
+  'altura',
+  'ruedas',
+  'correas',
+  'inmovilizador',
+  'collarin',
+  'limpieza',
+  'aseo',
+  'autonomia',
+  'bateria',
+  'pilas',
+  'led',
+  'indicador',
+  'luz',
+  'bombillo',
+  'foco',
+  'senalizacion',
+  'acceso',
+  'despejado',
+  'libre',
+  'obstruc',
+  'precinto',
+  'pasador',
+  'sello',
+  'seguro',
+  'etiqueta',
+  'tarjeta',
+  'rotulo',
+  'cumple',
+  'funciona',
+  'funcionamiento',
+  'operativo',
+  'operatividad',
+  'completo',
+  'completitud',
+  'valvula',
+  'anclaje',
+  'cadena',
+  'tapa',
+  'tapon',
+  'flujo',
+  'drenaje',
+  'panos',
+  'absorbente',
+  'cordones',
+  'guantes',
+  'pala',
+  'chaleco',
+  'aro',
+  'cuerda',
+  'salvavidas',
+  'silbato',
+  'botiquin',
+  'gabinete',
+  'vidrio',
+  'acrilico',
+  'puerta',
+  'chapa',
+  'cerradura',
+  'alarma',
+  'pulsador',
+  'sirena',
+  'detector',
+  'sensor',
+  'criterio',
+  'evaluacion',
+  'resultado',
+  'verificacion',
+  'prueba',
+  'vigente',
+  'insumos',
+  'carga',
+];
+
+export const isEvaluationHeader = (
+  header: string,
+  suggestions?: string[]
+): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  if (!n) return false;
+
+  if (
+    isEmergencyIdHeader(header) ||
+    isYearOrMonthHeader(header) ||
+    isEmergencyDateHeader(header)
+  ) {
+    return false;
+  }
+
+  // Non-evaluation metadata/media/text columns
+  if (
+    n.includes('firma') ||
+    n.includes('foto') ||
+    n.includes('imagen') ||
+    n.includes('evidencia') ||
+    n.includes('observacion') ||
+    n.includes('hallazgo') ||
+    n.includes('accion') ||
+    n.includes('comentario') ||
+    n.includes('recomendacion') ||
+    n.includes('novedad') ||
+    n.includes('sede') ||
+    n.includes('supervisor') ||
+    n.includes('inspector') ||
+    n.includes('responsable') ||
+    n.includes('cedula') ||
+    n.includes('documento') ||
+    n.includes('identificacion') ||
+    n === 'nombre' ||
+    n.includes('nombre trabajador') ||
+    n === 'trabajador' ||
+    n === 'cargo' ||
+    n === 'labor' ||
+    n === 'puesto' ||
+    n === 'area' ||
+    n.includes('ubicacion') ||
+    n.includes('lugar') ||
+    n.startsWith('tipo') ||
+    n.includes('clase') ||
+    n.includes('agente') ||
+    n.includes('capacidad') ||
+    n.includes('peso') ||
+    n.includes('libras') ||
+    n.includes('kilos') ||
+    n.includes('marca') ||
+    n.includes('serial') ||
+    n.includes('modelo') ||
+    n === 'cantidad' ||
+    n.startsWith('nro') ||
+    n.startsWith('numero') ||
+    n.startsWith('n ') ||
+    n.includes('codigo') ||
+    n.includes('consecutivo')
+  ) {
+    return false;
+  }
+
+  // Check if existing sheet values in this column are evaluation tokens
+  if (suggestions && suggestions.length > 0) {
+    const upperVals = suggestions
+      .map((s) => String(s || '').trim().toUpperCase())
+      .filter(Boolean);
+    if (
+      upperVals.length > 0 &&
+      upperVals.every((v) => EVALUATION_SUGGESTION_TOKENS.has(v))
+    ) {
+      return true;
+    }
+  }
+
+  return EVALUATION_KEYWORDS.some((kw) => n.includes(kw));
+};

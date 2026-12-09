@@ -507,6 +507,64 @@ function readEmergencyWorkbook_(ss) {
   return result;
 }
 
+function readEmergencyResponsablesSheet_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  for (let s = 0; s < sheets.length; s++) {
+    const sheet = sheets[s];
+    const norm = normalizeSheetName_(sheet.getName()).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (norm !== 'responsables sst' && norm !== 'responsable sst') continue;
+
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return null;
+
+    const rawHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    const headers = [];
+    for (let c = 0; c < rawHeaders.length; c++) {
+      const h = String(rawHeaders[c] || '').trim();
+      if (h) headers.push({ name: h, colIdx: c });
+    }
+    if (headers.length === 0) return null;
+
+    const headerNames = headers.map(function (h) { return h.name; });
+    const rows = [];
+    if (lastRow >= 2) {
+      const data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+      for (let r = 0; r < data.length; r++) {
+        const rowArr = data[r];
+        let hasAny = false;
+        const valuesObj = {};
+        for (let hIdx = 0; hIdx < headers.length; hIdx++) {
+          const hInfo = headers[hIdx];
+          const cellVal = rowArr[hInfo.colIdx];
+          let strVal = '';
+          if (cellVal instanceof Date) {
+            strVal = formatDateISO_(cellVal, tz);
+          } else if (cellVal !== null && cellVal !== undefined) {
+            strVal = String(cellVal).trim();
+          }
+          if (strVal !== '') hasAny = true;
+          valuesObj[hInfo.name] = strVal;
+        }
+        if (!hasAny) continue;
+        rows.push({
+          rowNumber: r + 2,
+          rowId: String(valuesObj[headerNames[0]] || ('ROW-' + (r + 2))),
+          values: valuesObj,
+        });
+      }
+    }
+
+    return {
+      sheetName: sheet.getName(),
+      headers: headerNames,
+      rows: rows,
+    };
+  }
+  return null;
+}
+
 const SST_RECORDS_HEADERS = [
   'Id',
   'NumeroRegistro',
@@ -621,11 +679,13 @@ function doGet(e) {
       const customId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
       const emSs = getEmergencySpreadsheet_(customId);
       const emSheets = readEmergencyWorkbook_(emSs);
+      const responsablesSST = readEmergencyResponsablesSheet_(emSs);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         spreadsheetId: emSs.getId(),
         spreadsheetName: emSs.getName(),
         sheets: emSheets,
+        responsablesSST: responsablesSST,
         timestamp: new Date().toISOString(),
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -703,10 +763,14 @@ function doGet(e) {
       sstRecords = [];
     }
     let emergencySheets = [];
+    let emergencyResponsables = null;
     try {
-      emergencySheets = readEmergencyWorkbook_(getEmergencySpreadsheet_(''));
+      const emSsAll = getEmergencySpreadsheet_('');
+      emergencySheets = readEmergencyWorkbook_(emSsAll);
+      emergencyResponsables = readEmergencyResponsablesSheet_(emSsAll);
     } catch (err) {
       emergencySheets = [];
+      emergencyResponsables = null;
     }
 
     return ContentService.createTextOutput(JSON.stringify({
@@ -721,6 +785,7 @@ function doGet(e) {
       usuarios: appSstData.usuarios,
       sstRecords: sstRecords,
       emergencySheets: emergencySheets,
+      responsablesSST: emergencyResponsables,
       timestamp: new Date().toISOString(),
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -1861,6 +1926,64 @@ function readAllEmergencySheets_(ss) {
   return result;
 }
 
+function readResponsablesSSTSheet_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  for (let s = 0; s < sheets.length; s++) {
+    const sheet = sheets[s];
+    const norm = normalizeName_(sheet.getName()).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (norm !== 'responsables sst' && norm !== 'responsable sst') continue;
+
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return null;
+
+    const rawHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    const headers = [];
+    for (let c = 0; c < rawHeaders.length; c++) {
+      const h = String(rawHeaders[c] || '').trim();
+      if (h) headers.push({ name: h, colIdx: c });
+    }
+    if (headers.length === 0) return null;
+
+    const headerNames = headers.map(function (h) { return h.name; });
+    const rows = [];
+    if (lastRow >= 2) {
+      const data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+      for (let r = 0; r < data.length; r++) {
+        const rowArr = data[r];
+        let hasAny = false;
+        const valuesObj = {};
+        for (let hIdx = 0; hIdx < headers.length; hIdx++) {
+          const hInfo = headers[hIdx];
+          const cellVal = rowArr[hInfo.colIdx];
+          let strVal = '';
+          if (cellVal instanceof Date) {
+            strVal = formatDateISO_(cellVal, tz);
+          } else if (cellVal !== null && cellVal !== undefined) {
+            strVal = String(cellVal).trim();
+          }
+          if (strVal !== '') hasAny = true;
+          valuesObj[hInfo.name] = strVal;
+        }
+        if (!hasAny) continue;
+        rows.push({
+          rowNumber: r + 2,
+          rowId: String(valuesObj[headerNames[0]] || ('ROW-' + (r + 2))),
+          values: valuesObj,
+        });
+      }
+    }
+
+    return {
+      sheetName: sheet.getName(),
+      headers: headerNames,
+      rows: rows,
+    };
+  }
+  return null;
+}
+
 function doGet(e) {
   try {
     const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getEmergencySheets';
@@ -1879,11 +2002,13 @@ function doGet(e) {
     }
 
     const sheets = readAllEmergencySheets_(ss);
+    const responsablesSST = readResponsablesSSTSheet_(ss);
     return ContentService.createTextOutput(JSON.stringify({
       success: true,
       spreadsheetId: ss.getId(),
       spreadsheetName: ss.getName(),
       sheets: sheets,
+      responsablesSST: responsablesSST,
       timestamp: new Date().toISOString(),
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
