@@ -23,8 +23,6 @@ import {
   Building2,
   FileSpreadsheet,
   Link2,
-  Copy,
-  Check,
   Cloud,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -57,17 +55,11 @@ import {
   daysUntilPesvDate,
   downloadPesvTicketPDF,
   formatPesvDate,
-  getExpectedInternalPrefix,
-  getPesvPublicBaseUrl,
   getPesvVehicleLabel,
-  getStoredPesvPublicBaseUrl,
-  isAiStudioDevHost,
   isMaestroVirtualWorker,
   isNoPlateVehicleType,
   mapSgsstSiteToPesv,
   pesvService,
-  rebuildQrUrlWithBase,
-  setStoredPesvPublicBaseUrl,
 } from '../../services/pesvFirebaseService';
 
 type PesvTab =
@@ -461,9 +453,6 @@ export const PESVModuleView: React.FC = () => {
     dataUrl: string;
     url: string;
   } | null>(null);
-  const [qrBaseUrlInput, setQrBaseUrlInput] = useState('');
-  const [qrBaseUrlError, setQrBaseUrlError] = useState<string | null>(null);
-  const [qrUrlCopied, setQrUrlCopied] = useState(false);
   const [docViewer, setDocViewer] = useState<{
     title: string;
     url: string;
@@ -481,55 +470,9 @@ export const PESVModuleView: React.FC = () => {
   const openQrModal = async (title: string, subtitle: string, description: string, url: string) => {
     try {
       const dataUrl = await QRCode.toDataURL(url, { width: 240, margin: 2 });
-      setQrBaseUrlInput(getStoredPesvPublicBaseUrl() || getPesvPublicBaseUrl());
-      setQrBaseUrlError(null);
-      setQrUrlCopied(false);
       setQrModal({ title, subtitle, description, dataUrl, url });
     } catch {
       showNotice('error', 'No fue posible generar la imagen QR.');
-    }
-  };
-
-  const handleApplyQrBaseUrl = async () => {
-    if (!qrModal) return;
-    try {
-      setQrBaseUrlError(null);
-      const savedBase = setStoredPesvPublicBaseUrl(qrBaseUrlInput);
-      const effectiveBase = savedBase || getPesvPublicBaseUrl();
-      const updatedUrl = rebuildQrUrlWithBase(qrModal.url, effectiveBase);
-      const dataUrl = await QRCode.toDataURL(updatedUrl, { width: 240, margin: 2 });
-      setQrBaseUrlInput(effectiveBase);
-      setQrModal((prev) => (prev ? { ...prev, url: updatedUrl, dataUrl } : prev));
-      showNotice(
-        'success',
-        savedBase
-          ? 'URL pública guardada. Todos los códigos QR usarán ahora este enlace.'
-          : 'Se restableció la URL automática para los códigos QR.'
-      );
-    } catch (err: any) {
-      setQrBaseUrlError(err?.message || 'URL inválida.');
-    }
-  };
-
-  const handleResetQrBaseUrl = async () => {
-    if (!qrModal) return;
-    setQrBaseUrlError(null);
-    setStoredPesvPublicBaseUrl('');
-    const fallbackBase = getPesvPublicBaseUrl();
-    const updatedUrl = rebuildQrUrlWithBase(qrModal.url, fallbackBase);
-    const dataUrl = await QRCode.toDataURL(updatedUrl, { width: 240, margin: 2 });
-    setQrBaseUrlInput(fallbackBase);
-    setQrModal((prev) => (prev ? { ...prev, url: updatedUrl, dataUrl } : prev));
-  };
-
-  const handleCopyQrUrl = async () => {
-    if (!qrModal) return;
-    try {
-      await navigator.clipboard.writeText(qrModal.url);
-      setQrUrlCopied(true);
-      window.setTimeout(() => setQrUrlCopied(false), 2500);
-    } catch {
-      showNotice('error', 'No se pudo copiar el enlace al portapapeles.');
     }
   };
 
@@ -1984,92 +1927,6 @@ export const PESVModuleView: React.FC = () => {
               />
               <div className="text-sm font-black text-[#0A2958]">{qrModal.subtitle}</div>
               <p className="text-xs text-slate-600 leading-relaxed">{qrModal.description}</p>
-
-              {/* Public QR Domain Configuration (hidden when printing sticker) */}
-              <div className="no-print text-left pt-2 space-y-2.5 border-t border-slate-200">
-                {isAiStudioDevHost() && !getStoredPesvPublicBaseUrl() && (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-900 leading-relaxed">
-                    <div className="font-bold flex items-center gap-1.5 text-amber-800 mb-1">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Acceso desde celular (Evitar Error 403)</span>
-                    </div>
-                    El enlace de edición (<code className="font-mono">ais-dev</code>) es privado y
-                    da <strong>Error 403</strong> en celulares. El QR se redirigió automáticamente al
-                    enlace público (<code className="font-mono">ais-pre</code>). Si ya publicaste la
-                    app en <strong>Vercel</strong> u otro dominio público, pégalo abajo para que
-                    cualquier celular pueda escanearlo sin iniciar sesión.
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    URL pública de la app para códigos QR (Vercel o App compartida)
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-1.5">
-                    <input
-                      type="url"
-                      value={qrBaseUrlInput}
-                      onChange={(e) => {
-                        setQrBaseUrlInput(e.target.value);
-                        if (qrBaseUrlError) setQrBaseUrlError(null);
-                      }}
-                      placeholder="https://tu-app.vercel.app"
-                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-                    />
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleApplyQrBaseUrl}
-                        className="px-3 py-1.5 rounded-lg bg-[#0A2958] hover:bg-[#123e80] text-white text-[11px] font-bold cursor-pointer shrink-0"
-                      >
-                        Aplicar
-                      </button>
-                      {getStoredPesvPublicBaseUrl() && (
-                        <button
-                          type="button"
-                          onClick={handleResetQrBaseUrl}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer shrink-0"
-                        >
-                          Restablecer
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {qrBaseUrlError && (
-                    <p className="text-[11px] text-red-600 font-semibold mt-1">{qrBaseUrlError}</p>
-                  )}
-                </div>
-
-                <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 flex items-center justify-between gap-2">
-                  <a
-                    href={qrModal.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] font-mono text-[#0A2958] hover:underline truncate flex items-center gap-1"
-                    title={qrModal.url}
-                  >
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{qrModal.url}</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={handleCopyQrUrl}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer shrink-0"
-                  >
-                    {qrUrlCopied ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span className="text-emerald-700">Copiado</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copiar</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
             </div>
             <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 no-print shrink-0">
               <a
@@ -2215,6 +2072,7 @@ const PesvWorkerModal: React.FC<{
   const [tipoUsuario, setTipoUsuario] = useState(editing?.tipo_usuario || 'Trabajador');
   const [estado, setEstado] = useState(editing?.estado || 'Activo');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [matchedMaestro, setMatchedMaestro] = useState<PersonnelWorker | null>(null);
   const [maestroAlert, setMaestroAlert] = useState<string | null>(null);
 
@@ -2302,6 +2160,7 @@ const PesvWorkerModal: React.FC<{
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     setSaving(true);
     try {
       const effectiveSede = !isAdmin && lockedSede ? lockedSede : sede;
@@ -2322,7 +2181,9 @@ const PesvWorkerModal: React.FC<{
           : 'Trabajador guardado y sincronizado.'
       );
     } catch (err: any) {
-      onError(err?.message || 'No fue posible guardar el trabajador.');
+      const msg = err?.message || 'No fue posible guardar el trabajador.';
+      setModalError(msg);
+      onError(msg);
       setSaving(false);
     }
   };
@@ -2339,6 +2200,12 @@ const PesvWorkerModal: React.FC<{
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {modalError && (
+            <div className="sm:col-span-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
           <div className="sm:col-span-2 rounded-xl bg-blue-50/70 border border-blue-200 px-3 py-2 text-[11px] text-[#0A2958]">
             Ingresa o selecciona la <strong>Cédula</strong> o <strong>Nombre</strong> para traer
             automáticamente los datos desde la hoja <strong>Maestro</strong> de{' '}
@@ -2526,6 +2393,7 @@ const PesvVehicleModal: React.FC<{
   const [licencia, setLicencia] = useState(editing?.licencia_vencimiento || '');
   const [workerFilter, setWorkerFilter] = useState('');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const visibleVehicleWorkers = useMemo(() => {
     const q = workerFilter.trim().toLowerCase();
@@ -2549,6 +2417,7 @@ const PesvVehicleModal: React.FC<{
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     setSaving(true);
     try {
       const worker = workers.find((w) => w.id === workerId);
@@ -2563,16 +2432,14 @@ const PesvVehicleModal: React.FC<{
 
       let codigo: string | null = null;
       if (isInternal) {
-        codigo = codigoManual.trim().toUpperCase();
+        codigo = codigoManual.trim().replace(/\s+/g, '-').toUpperCase();
         if (!codigo) {
           codigo = await pesvService.nextInternalVehicleCode(tipo, allVehicles);
         }
-        const expectedPrefix = getExpectedInternalPrefix(tipo);
-        if (
-          !codigo.startsWith(expectedPrefix) ||
-          !/^MG-(BIC|ME|PE)-[A-Z0-9-]{3,30}$/.test(codigo)
-        ) {
-          throw new Error(`Para ${tipo}, el código debe iniciar por ${expectedPrefix}`);
+        if (!/^[A-Z0-9-]{3,32}$/.test(codigo)) {
+          throw new Error(
+            'El código interno debe tener entre 3 y 32 caracteres (solo letras, números o guiones, ej. MG-BIC-001).'
+          );
         }
       }
 
@@ -2599,7 +2466,9 @@ const PesvVehicleModal: React.FC<{
           : 'Vehículo guardado y sincronizado.'
       );
     } catch (err: any) {
-      onError(err?.message || 'No fue posible guardar el vehículo.');
+      const msg = err?.message || 'No fue posible guardar el vehículo.';
+      setModalError(msg);
+      onError(msg);
       setSaving(false);
     }
   };
@@ -2619,6 +2488,12 @@ const PesvVehicleModal: React.FC<{
           onSubmit={handleSubmit}
           className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs max-h-[80vh] overflow-y-auto"
         >
+          {modalError && (
+            <div className="sm:col-span-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
           <div>
             <label className="block font-bold text-slate-700 mb-1">Tipo de vehículo *</label>
             <select
@@ -2846,6 +2721,7 @@ const PesvTicketModal: React.FC<{
   );
   const [workerFilter, setWorkerFilter] = useState('');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const visibleTicketWorkers = useMemo(() => {
     const q = workerFilter.trim().toLowerCase();
@@ -2867,18 +2743,23 @@ const PesvTicketModal: React.FC<{
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     const effectiveSede = !isAdmin && lockedSede ? lockedSede : sede;
     const worker = workers.find((w) => w.id === workerId);
     const vehicle = vehicles.find((v) => v.id === vehicleId);
 
     if (!worker || !vehicle || mapSgsstSiteToPesv(vehicle.sede) !== effectiveSede || worker.id !== vehicle.trabajador_id) {
-      onError('El trabajador, vehículo y sede deben coincidir.');
+      const msg = 'El trabajador, vehículo y sede deben coincidir.';
+      setModalError(msg);
+      onError(msg);
       return;
     }
 
     const findings = PESV_CHECKS.filter((_, i) => checksState[i] === 'No cumple');
     if (findings.length === 0) {
-      onError('Marca al menos un incumplimiento para generar el comparendo.');
+      const msg = 'Marca al menos un incumplimiento para generar el comparendo.';
+      setModalError(msg);
+      onError(msg);
       return;
     }
 
@@ -2902,7 +2783,9 @@ const PesvTicketModal: React.FC<{
       });
       await onSaved(saved, worker, vehicle);
     } catch (err: any) {
-      onError(err?.message || 'Error al registrar comparendo.');
+      const msg = err?.message || 'Error al registrar comparendo.';
+      setModalError(msg);
+      onError(msg);
       setSaving(false);
     }
   };
@@ -2917,6 +2800,12 @@ const PesvTicketModal: React.FC<{
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
+          {modalError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Sede *</label>
@@ -3098,12 +2987,16 @@ const PesvDocumentModal: React.FC<{
   const [vencimiento, setVencimiento] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     const v = vehicles.find((x) => x.id === vehicleId);
     if (!v || !file) {
-      onError('Selecciona un vehículo y un archivo válido.');
+      const msg = 'Selecciona un vehículo y un archivo válido.';
+      setModalError(msg);
+      onError(msg);
       return;
     }
 
@@ -3118,7 +3011,9 @@ const PesvDocumentModal: React.FC<{
       });
       await onSaved();
     } catch (err: any) {
-      onError(err?.message || 'Error al cargar el documento.');
+      const msg = err?.message || 'Error al cargar el documento.';
+      setModalError(msg);
+      onError(msg);
       setSaving(false);
     }
   };
@@ -3133,6 +3028,12 @@ const PesvDocumentModal: React.FC<{
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {modalError && (
+            <div className="sm:col-span-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
           <div className="sm:col-span-2">
             <label className="block font-bold text-slate-700 mb-1">Vehículo *</label>
             <select
@@ -3233,12 +3134,16 @@ const PesvAreaModal: React.FC<{
 }> = ({ editing, onClose, onSaved, onError }) => {
   const [nombre, setNombre] = useState(editing?.nombre || '');
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
     const clean = nombre.trim().replace(/\s+/g, ' ');
     if (!clean) {
-      onError('Escribe el nombre del área.');
+      const msg = 'Escribe el nombre del área.';
+      setModalError(msg);
+      onError(msg);
       return;
     }
     setSaving(true);
@@ -3248,7 +3153,9 @@ const PesvAreaModal: React.FC<{
         editing ? 'Área actualizada y sincronizada.' : 'Área creada y sincronizada.'
       );
     } catch (err: any) {
-      onError(err?.message || 'Error al guardar el área.');
+      const msg = err?.message || 'Error al guardar el área.';
+      setModalError(msg);
+      onError(msg);
       setSaving(false);
     }
   };
@@ -3263,6 +3170,12 @@ const PesvAreaModal: React.FC<{
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
+          {modalError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-700 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
           <div>
             <label className="block font-bold text-slate-700 mb-1">Nombre del área *</label>
             <input
