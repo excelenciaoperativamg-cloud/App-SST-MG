@@ -42,21 +42,15 @@ const hasProvisionedAppletConfig = Boolean(
   defaultFirebaseConfig.apiKey && defaultFirebaseConfig.projectId && defaultDbId
 );
 
-// Only override the provisioned firebase-applet-config.json when an explicit
-// external Firestore database override (VITE_FIREBASE_DATABASE_ID) for a valid
-// custom project is provided, or when no applet config is present.
-// Never mix projectId/apiKey from one project with the AI Studio databaseId.
-const isMismatchedAiStudioDb = Boolean(
-  hasProvisionedAppletConfig &&
-    envDatabaseId &&
-    envDatabaseId === defaultDbId &&
-    envProjectId &&
-    envProjectId !== defaultFirebaseConfig.projectId
-);
+// Always use the provisioned firebase-applet-config.json when present unless
+// VITE_FIREBASE_USE_ENV=true is explicitly set for a separate custom Firebase
+// project. This prevents leftover VITE_FIREBASE_* variables (e.g. from an older
+// project without Auth/Firestore) from hijacking production or Vercel builds.
+const forceEnvOverride =
+  cleanEnv(import.meta.env.VITE_FIREBASE_USE_ENV).toLowerCase() === 'true';
 
 const useEnvOverride = Boolean(
-  !hasProvisionedAppletConfig ||
-    (!isMismatchedAiStudioDb && envDatabaseId && envApiKey && envProjectId)
+  !hasProvisionedAppletConfig || (forceEnvOverride && envApiKey && envProjectId)
 );
 
 export const firebaseConfig = useEnvOverride
