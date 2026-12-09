@@ -37,6 +37,8 @@ import {
 } from '../../config/firebase';
 import { googleDriveService } from '../../services/googleDriveService';
 import { pesvDriveService } from '../../services/pesvDriveService';
+import { storageService } from '../../services/storageService';
+import { PersonnelWorker } from '../../types';
 import { PesvDriveConnectionModal } from './PesvDriveConnectionModal';
 import {
   PESV_CHECKS,
@@ -60,6 +62,7 @@ import {
   getPesvVehicleLabel,
   getStoredPesvPublicBaseUrl,
   isAiStudioDevHost,
+  isMaestroVirtualWorker,
   isNoPlateVehicleType,
   mapSgsstSiteToPesv,
   pesvService,
@@ -428,7 +431,12 @@ export const PESVModuleView: React.FC = () => {
   // Sub-view filters
   const [workerSearch, setWorkerSearch] = useState('');
   const [workerStatusFilter, setWorkerStatusFilter] = useState('Todos');
+  const [workerDisplayLimit, setWorkerDisplayLimit] = useState(100);
   const [lookupSearch, setLookupSearch] = useState('');
+
+  useEffect(() => {
+    setWorkerDisplayLimit(100);
+  }, [workerSearch, workerStatusFilter, sedeFilter]);
 
   // Modals state
   const [workerModal, setWorkerModal] = useState<{ open: boolean; editing: PesvWorker | null }>({
@@ -1002,7 +1010,8 @@ export const PESVModuleView: React.FC = () => {
                 Caracterización de trabajadores
               </h2>
               <p className="text-xs text-slate-500">
-                Busca por nombre o cédula. Puedes consultar activos e inactivos; los historiales se conservan.
+                Cédula, Nombre y Sede sincronizados desde la hoja <strong>Maestro</strong> de{' '}
+                <strong>App_SST MG</strong>. Busca por nombre o cédula para consultar o completar datos PESV.
               </p>
             </div>
             {canEditPesv && (
@@ -1040,139 +1049,182 @@ export const PESVModuleView: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto max-h-[60vh]">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0A2958] text-white uppercase text-[10px] font-bold tracking-wider sticky top-0 z-10">
-                  <tr>
-                    <th className="px-4 py-3">Nombre</th>
-                    <th className="px-4 py-3">Cédula</th>
-                    <th className="px-4 py-3">Área</th>
-                    <th className="px-4 py-3">Sede</th>
-                    <th className="px-4 py-3">Tipo</th>
-                    <th className="px-4 py-3">Estado</th>
-                    <th className="px-4 py-3 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(() => {
-                    const q = workerSearch.trim().toLowerCase();
-                    const found = filteredWorkers.filter(
-                      (x) =>
-                        (workerStatusFilter === 'Todos' || x.estado === workerStatusFilter) &&
-                        [x.nombre, x.cedula, x.area, x.sede, x.tipo_usuario]
-                          .join(' ')
-                          .toLowerCase()
-                          .includes(q)
-                    );
-                    if (found.length === 0) {
-                      return (
+            {(() => {
+              const q = workerSearch.trim().toLowerCase();
+              const found = filteredWorkers.filter(
+                (x) =>
+                  (workerStatusFilter === 'Todos' || x.estado === workerStatusFilter) &&
+                  [x.nombre, x.cedula, x.area, x.sede, x.tipo_usuario]
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(q)
+              );
+              const visibleRows = found.slice(0, workerDisplayLimit);
+              return (
+                <>
+                  <div className="overflow-x-auto max-h-[60vh]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#0A2958] text-white uppercase text-[10px] font-bold tracking-wider sticky top-0 z-10">
                         <tr>
-                          <td colSpan={7} className="p-8 text-center text-slate-500">
-                            No se encontraron personas con esos criterios.
-                          </td>
+                          <th className="px-4 py-3">Nombre</th>
+                          <th className="px-4 py-3">Cédula</th>
+                          <th className="px-4 py-3">Área</th>
+                          <th className="px-4 py-3">Sede</th>
+                          <th className="px-4 py-3">Tipo</th>
+                          <th className="px-4 py-3">Estado</th>
+                          <th className="px-4 py-3 text-right">Acciones</th>
                         </tr>
-                      );
-                    }
-                    return found.map((w) => (
-                      <tr key={w.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-bold text-slate-900">{w.nombre}</td>
-                        <td className="px-4 py-3 font-mono text-slate-700">{w.cedula}</td>
-                        <td className="px-4 py-3 text-slate-700">{w.area}</td>
-                        <td className="px-4 py-3">
-                          <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0A2958] font-bold text-[11px]">
-                            {w.sede}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-slate-700">{w.tipo_usuario}</td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              w.estado === 'Activo'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {w.estado}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
-                          {canEditPesv ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setWorkerModal({ open: true, editing: w })}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                                <span>Editar</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const next = w.estado === 'Activo' ? 'Inactivo' : 'Activo';
-                                  setConfirmDialog({
-                                    title: next === 'Inactivo' ? 'Desactivar trabajador' : 'Activar trabajador',
-                                    message: `${
-                                      next === 'Inactivo' ? '¿Desactivar' : '¿Activar'
-                                    } a ${w.nombre}? Su historial y vehículos se conservarán.`,
-                                    confirmLabel: next === 'Inactivo' ? 'Desactivar' : 'Activar',
-                                    onConfirm: async () => {
-                                      await pesvService.toggleWorkerState(w, next);
-                                      showNotice(
-                                        'success',
-                                        next === 'Inactivo'
-                                          ? 'Persona desactivada. Su historial se conserva.'
-                                          : 'Persona activada nuevamente.'
-                                      );
-                                      await loadAll();
-                                    },
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                              >
-                                <Power className="w-3 h-3" />
-                                <span>{w.estado === 'Activo' ? 'Desactivar' : 'Activar'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const linkedVehicle = vehicles.some((v) => v.trabajador_id === w.id);
-                                  const linkedTicket = tickets.some((t) => t.trabajador_id === w.id);
-                                  if (linkedVehicle || linkedTicket) {
-                                    showNotice(
-                                      'error',
-                                      'No se puede eliminar definitivamente: tiene vehículos o comparendos asociados. Desactívalo para conservar el historial.'
-                                    );
-                                    return;
-                                  }
-                                  setConfirmDialog({
-                                    title: 'Eliminar trabajador',
-                                    message: `¿Eliminar definitivamente a ${w.nombre}? Esta acción no se puede deshacer.`,
-                                    confirmLabel: 'Eliminar',
-                                    danger: true,
-                                    onConfirm: async () => {
-                                      await pesvService.deleteWorker(w.id);
-                                      showNotice('success', 'Trabajador eliminado.');
-                                      await loadAll();
-                                    },
-                                  });
-                                }}
-                                className="inline-flex items-center px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer"
-                                title="Eliminar trabajador"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ));
-                  })()}
-                </tbody>
-              </table>
-            </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {found.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="p-8 text-center text-slate-500">
+                              No se encontraron personas con esos criterios.
+                            </td>
+                          </tr>
+                        ) : (
+                          visibleRows.map((w) => {
+                            const isFromMaestro = isMaestroVirtualWorker(w);
+                            return (
+                              <tr key={w.id} className="hover:bg-slate-50">
+                                <td className="px-4 py-3 font-bold text-slate-900">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span>{w.nombre}</span>
+                                    {isFromMaestro && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold uppercase tracking-wide">
+                                        Maestro
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 font-mono text-slate-700">{w.cedula}</td>
+                                <td className="px-4 py-3 text-slate-700">{w.area}</td>
+                                <td className="px-4 py-3">
+                                  <span className="px-2 py-0.5 rounded bg-blue-50 text-[#0A2958] font-bold text-[11px]">
+                                    {w.sede}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-slate-700">{w.tipo_usuario}</td>
+                                <td className="px-4 py-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      w.estado === 'Activo'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {w.estado}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                                  {canEditPesv ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setWorkerModal({ open: true, editing: w })}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                                      >
+                                        <Edit2 className="w-3 h-3" />
+                                        <span>Editar</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = w.estado === 'Activo' ? 'Inactivo' : 'Activo';
+                                          setConfirmDialog({
+                                            title:
+                                              next === 'Inactivo'
+                                                ? 'Desactivar trabajador'
+                                                : 'Activar trabajador',
+                                            message: `${
+                                              next === 'Inactivo' ? '¿Desactivar' : '¿Activar'
+                                            } a ${w.nombre}? Su historial y vehículos se conservarán.`,
+                                            confirmLabel:
+                                              next === 'Inactivo' ? 'Desactivar' : 'Activar',
+                                            onConfirm: async () => {
+                                              await pesvService.toggleWorkerState(w, next);
+                                              showNotice(
+                                                'success',
+                                                next === 'Inactivo'
+                                                  ? 'Persona desactivada. Su historial se conserva.'
+                                                  : 'Persona activada nuevamente.'
+                                              );
+                                              await loadAll();
+                                            },
+                                          });
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                                      >
+                                        <Power className="w-3 h-3" />
+                                        <span>
+                                          {w.estado === 'Activo' ? 'Desactivar' : 'Activar'}
+                                        </span>
+                                      </button>
+                                      {!isFromMaestro && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const linkedVehicle = vehicles.some(
+                                              (v) => v.trabajador_id === w.id
+                                            );
+                                            const linkedTicket = tickets.some(
+                                              (t) => t.trabajador_id === w.id
+                                            );
+                                            if (linkedVehicle || linkedTicket) {
+                                              showNotice(
+                                                'error',
+                                                'No se puede eliminar definitivamente: tiene vehículos o comparendos asociados. Desactívalo para conservar el historial.'
+                                              );
+                                              return;
+                                            }
+                                            setConfirmDialog({
+                                              title: 'Eliminar trabajador',
+                                              message: `¿Eliminar definitivamente a ${w.nombre}? Esta acción no se puede deshacer.`,
+                                              confirmLabel: 'Eliminar',
+                                              danger: true,
+                                              onConfirm: async () => {
+                                                await pesvService.deleteWorker(w.id);
+                                                showNotice('success', 'Trabajador eliminado.');
+                                                await loadAll();
+                                              },
+                                            });
+                                          }}
+                                          className="inline-flex items-center px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 cursor-pointer"
+                                          title="Eliminar trabajador"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span>
+                      Mostrando <strong>{visibleRows.length}</strong> de{' '}
+                      <strong>{found.length}</strong> trabajador(es)
+                    </span>
+                    {found.length > visibleRows.length && (
+                      <button
+                        type="button"
+                        onClick={() => setWorkerDisplayLimit((prev) => prev + 100)}
+                        className="px-3 py-1 rounded-lg bg-[#0A2958] hover:bg-[#123e80] text-white font-bold cursor-pointer"
+                      >
+                        Mostrar 100 más ({found.length - visibleRows.length} restantes)
+                      </button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -2154,13 +2206,99 @@ const PesvWorkerModal: React.FC<{
 }> = ({ editing, areas, allowedSedes, isAdmin, lockedSede, onClose, onSaved, onError }) => {
   const [nombre, setNombre] = useState(editing?.nombre || '');
   const [cedula, setCedula] = useState(editing?.cedula || '');
-  const [area, setArea] = useState(editing?.area || '');
+  const [area, setArea] = useState(
+    editing?.area && editing.area !== 'Por definir' ? editing.area : ''
+  );
   const [sede, setSede] = useState<string>(
     !isAdmin && lockedSede ? lockedSede : editing?.sede || allowedSedes[0] || ''
   );
   const [tipoUsuario, setTipoUsuario] = useState(editing?.tipo_usuario || 'Trabajador');
   const [estado, setEstado] = useState(editing?.estado || 'Activo');
   const [saving, setSaving] = useState(false);
+  const [matchedMaestro, setMatchedMaestro] = useState<PersonnelWorker | null>(null);
+  const [maestroAlert, setMaestroAlert] = useState<string | null>(null);
+
+  const allMaestroWorkers = useMemo(() => storageService.getWorkers(), []);
+  const scopedMaestroWorkers = useMemo(() => {
+    if (isAdmin || !lockedSede) return allMaestroWorkers;
+    return allMaestroWorkers.filter(
+      (w) => mapSgsstSiteToPesv(w.sedeId) === lockedSede
+    );
+  }, [allMaestroWorkers, isAdmin, lockedSede]);
+
+  const applyMaestroWorker = (found: PersonnelWorker) => {
+    const mappedSede = mapSgsstSiteToPesv(found.sedeId);
+    const effectiveSede = mappedSede && mappedSede !== 'TODAS' ? mappedSede : 'MG';
+    setMatchedMaestro(found);
+    setMaestroAlert(null);
+    setCedula(String(found.cedula).trim());
+    setNombre(String(found.nombre).trim());
+    if (isAdmin) {
+      setSede(effectiveSede);
+    }
+    if (!area && found.area) {
+      const matchedArea = areas.find(
+        (a) => a.toLowerCase() === String(found.area).trim().toLowerCase()
+      );
+      if (matchedArea) setArea(matchedArea);
+    }
+    if (String(found.estado || '').toUpperCase() === 'INACTIVO') {
+      setEstado('Inactivo');
+    } else if (!editing) {
+      setEstado('Activo');
+    }
+  };
+
+  const handleCedulaLookup = (val: string) => {
+    setCedula(val);
+    const clean = val.trim();
+    if (!clean) {
+      setMatchedMaestro(null);
+      setMaestroAlert(null);
+      return;
+    }
+    const found = scopedMaestroWorkers.find(
+      (w) => String(w.cedula).trim() === clean
+    );
+    if (found) {
+      applyMaestroWorker(found);
+      return;
+    }
+    setMatchedMaestro(null);
+    if (!isAdmin && lockedSede) {
+      const otherSite = allMaestroWorkers.find(
+        (w) => String(w.cedula).trim() === clean
+      );
+      if (otherSite) {
+        setMaestroAlert(
+          `La cédula ${clean} pertenece a la sede ${mapSgsstSiteToPesv(otherSite.sedeId)} en Maestro.`
+        );
+        return;
+      }
+    }
+    setMaestroAlert(null);
+  };
+
+  const handleNombreLookup = (val: string) => {
+    setNombre(val);
+    const clean = val.trim().toUpperCase();
+    if (!clean) return;
+    const found = scopedMaestroWorkers.find(
+      (w) => String(w.nombre).trim().toUpperCase() === clean
+    );
+    if (found) {
+      applyMaestroWorker(found);
+    }
+  };
+
+  useEffect(() => {
+    if (editing?.cedula) {
+      const found = scopedMaestroWorkers.find(
+        (w) => String(w.cedula).trim() === String(editing.cedula).trim()
+      );
+      if (found) setMatchedMaestro(found);
+    }
+  }, [editing?.cedula, scopedMaestroWorkers]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2201,26 +2339,84 @@ const PesvWorkerModal: React.FC<{
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Nombres y apellidos *</label>
-            <input
-              type="text"
-              required
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
-            />
+          <div className="sm:col-span-2 rounded-xl bg-blue-50/70 border border-blue-200 px-3 py-2 text-[11px] text-[#0A2958]">
+            Ingresa o selecciona la <strong>Cédula</strong> o <strong>Nombre</strong> para traer
+            automáticamente los datos desde la hoja <strong>Maestro</strong> de{' '}
+            <strong>App_SST MG</strong>.
           </div>
           <div>
             <label className="block font-bold text-slate-700 mb-1">Número de cédula *</label>
             <input
               type="text"
               required
+              list="pesv-maestro-cedulas"
               value={cedula}
-              onChange={(e) => setCedula(e.target.value)}
+              onChange={(e) => handleCedulaLookup(e.target.value)}
+              onBlur={(e) => handleCedulaLookup(e.target.value)}
+              placeholder="Buscar o ingresar cédula..."
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+            />
+            <datalist id="pesv-maestro-cedulas">
+              {scopedMaestroWorkers
+                .filter((w) => {
+                  const q = cedula.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    String(w.cedula).toLowerCase().includes(q) ||
+                    String(w.nombre).toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 80)
+                .map((w) => (
+                  <option key={w.cedula} value={w.cedula}>
+                    {w.nombre} ({mapSgsstSiteToPesv(w.sedeId)})
+                  </option>
+                ))}
+            </datalist>
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Nombres y apellidos *</label>
+            <input
+              type="text"
+              required
+              list="pesv-maestro-nombres"
+              value={nombre}
+              onChange={(e) => handleNombreLookup(e.target.value)}
+              placeholder="Nombre completo..."
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
             />
+            <datalist id="pesv-maestro-nombres">
+              {scopedMaestroWorkers
+                .filter((w) => {
+                  const q = nombre.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    String(w.nombre).toLowerCase().includes(q) ||
+                    String(w.cedula).toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 80)
+                .map((w) => (
+                  <option key={`${w.cedula}-nom`} value={w.nombre}>
+                    C.C. {w.cedula} · {mapSgsstSiteToPesv(w.sedeId)}
+                  </option>
+                ))}
+            </datalist>
           </div>
+          {matchedMaestro && (
+            <div className="sm:col-span-2 text-[11px] font-bold text-emerald-700 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>
+                Vinculado desde Maestro (App_SST MG) · Sede{' '}
+                {mapSgsstSiteToPesv(matchedMaestro.sedeId)}
+              </span>
+            </div>
+          )}
+          {maestroAlert && (
+            <div className="sm:col-span-2 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+              {maestroAlert}
+            </div>
+          )}
           <div>
             <label className="block font-bold text-slate-700 mb-1">Área *</label>
             <select
@@ -2247,7 +2443,10 @@ const PesvWorkerModal: React.FC<{
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl disabled:bg-slate-100 disabled:text-slate-600"
             >
               <option value="">Seleccione...</option>
-              {allowedSedes.map((s) => (
+              {(isAdmin && sede && !allowedSedes.includes(sede)
+                ? [...allowedSedes, sede]
+                : allowedSedes
+              ).map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -2325,7 +2524,26 @@ const PesvVehicleModal: React.FC<{
   const [soat, setSoat] = useState(editing?.soat_vencimiento || '');
   const [tecno, setTecno] = useState(editing?.tecnomecanica_vencimiento || '');
   const [licencia, setLicencia] = useState(editing?.licencia_vencimiento || '');
+  const [workerFilter, setWorkerFilter] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const visibleVehicleWorkers = useMemo(() => {
+    const q = workerFilter.trim().toLowerCase();
+    const matched = q
+      ? workers.filter(
+          (w) =>
+            w.nombre.toLowerCase().includes(q) ||
+            w.cedula.toLowerCase().includes(q) ||
+            w.sede.toLowerCase().includes(q)
+        )
+      : workers;
+    const sliced = matched.slice(0, 150);
+    if (workerId && !sliced.some((w) => w.id === workerId)) {
+      const selected = workers.find((w) => w.id === workerId);
+      if (selected) return [selected, ...sliced];
+    }
+    return sliced;
+  }, [workers, workerFilter, workerId]);
 
   const isInternal = isNoPlateVehicleType(tipo);
 
@@ -2468,6 +2686,13 @@ const PesvVehicleModal: React.FC<{
             <label className="block font-bold text-slate-700 mb-1">
               Responsable (selección vinculada) *
             </label>
+            <input
+              type="search"
+              value={workerFilter}
+              onChange={(e) => setWorkerFilter(e.target.value)}
+              placeholder="Filtrar por nombre o cédula..."
+              className="w-full px-3 py-1.5 mb-1.5 bg-white border border-slate-200 rounded-lg text-[11px]"
+            />
             <select
               required
               value={workerId}
@@ -2476,15 +2701,15 @@ const PesvVehicleModal: React.FC<{
                 const w = workers.find((x) => x.id === e.target.value);
                 if (w) {
                   if (isAdmin) setSede(w.sede);
-                  if (!area) setArea(w.area);
+                  if (!area && w.area && areas.includes(w.area)) setArea(w.area);
                 }
               }}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
             >
               <option value="">Seleccione trabajador...</option>
-              {workers.map((w) => (
+              {visibleVehicleWorkers.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.nombre} · {w.cedula}
+                  {w.nombre} · {w.cedula} ({w.sede})
                   {w.estado === 'Inactivo' ? ' (Inactivo)' : ''}
                 </option>
               ))}
@@ -2518,7 +2743,10 @@ const PesvVehicleModal: React.FC<{
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl disabled:bg-slate-100 disabled:text-slate-600"
             >
               <option value="">Seleccione...</option>
-              {allowedSedes.map((s) => (
+              {(isAdmin && sede && !allowedSedes.includes(sede)
+                ? [...allowedSedes, sede]
+                : allowedSedes
+              ).map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -2616,7 +2844,26 @@ const PesvTicketModal: React.FC<{
   const [checksState, setChecksState] = useState<Record<number, string>>(() =>
     Object.fromEntries(PESV_CHECKS.map((_, i) => [i, 'No aplica']))
   );
+  const [workerFilter, setWorkerFilter] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const visibleTicketWorkers = useMemo(() => {
+    const q = workerFilter.trim().toLowerCase();
+    const matched = q
+      ? workers.filter(
+          (w) =>
+            w.nombre.toLowerCase().includes(q) ||
+            w.cedula.toLowerCase().includes(q) ||
+            w.sede.toLowerCase().includes(q)
+        )
+      : workers;
+    const sliced = matched.slice(0, 150);
+    if (workerId && !sliced.some((w) => w.id === workerId)) {
+      const selected = workers.find((w) => w.id === workerId);
+      if (selected) return [selected, ...sliced];
+    }
+    return sliced;
+  }, [workers, workerFilter, workerId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2700,6 +2947,13 @@ const PesvTicketModal: React.FC<{
             </div>
             <div>
               <label className="block font-bold text-slate-700 mb-1">Trabajador *</label>
+              <input
+                type="search"
+                value={workerFilter}
+                onChange={(e) => setWorkerFilter(e.target.value)}
+                placeholder="Filtrar por nombre o cédula..."
+                className="w-full px-3 py-1.5 mb-1.5 bg-white border border-slate-200 rounded-lg text-[11px]"
+              />
               <select
                 required
                 value={workerId}
@@ -2714,9 +2968,9 @@ const PesvTicketModal: React.FC<{
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
               >
                 <option value="">Seleccione...</option>
-                {workers.map((w) => (
+                {visibleTicketWorkers.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.nombre} · {w.cedula}
+                    {w.nombre} · {w.cedula} ({w.sede})
                   </option>
                 ))}
               </select>

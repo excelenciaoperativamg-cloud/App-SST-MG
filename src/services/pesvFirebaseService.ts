@@ -25,6 +25,7 @@ import {
 } from '../config/firebase';
 import { pesvDriveService } from './pesvDriveService';
 import { storageService } from './storageService';
+import { PersonnelWorker } from '../types';
 
 const LOCAL_PESV_KEY = 'mg_sst_pesv_local_store_v1';
 
@@ -512,6 +513,92 @@ function mergeById<T extends { id: string }>(remote: T[], local: T[]): T[] {
   return Array.from(map.values());
 }
 
+function mapMaestroSedeToPesv(sedeId?: string): string {
+  const mapped = mapSgsstSiteToPesv(sedeId);
+  if (!mapped || mapped === 'TODAS') return 'MG';
+  return mapped;
+}
+
+export function isMaestroVirtualWorker(worker?: Partial<PesvWorker> | null): boolean {
+  return Boolean(worker?.id && worker.id.startsWith('maestro-'));
+}
+
+function mapMaestroToPesvWorker(
+  m: PersonnelWorker,
+  existing?: PesvWorker
+): PesvWorker | null {
+  const cedula = clampStr(m.cedula, 32);
+  const nombre = clampStr(m.nombre, 160);
+  if (!cedula || !nombre) return null;
+
+  const sede = mapMaestroSedeToPesv(m.sedeId);
+  const maestroEstado =
+    String(m.estado || '').toUpperCase() === 'INACTIVO' ? 'Inactivo' : 'Activo';
+  const fallbackArea = clampStr(m.area || m.puesto, 120) || 'Por definir';
+
+  if (existing) {
+    return {
+      ...existing,
+      nombre,
+      cedula,
+      sede,
+      area: existing.area && existing.area !== 'Por definir' ? existing.area : fallbackArea,
+      estado: maestroEstado === 'Inactivo' ? 'Inactivo' : existing.estado || 'Activo',
+    };
+  }
+
+  return {
+    id: `maestro-${sanitizeDocId(cedula)}`,
+    nombre,
+    cedula,
+    area: fallbackArea,
+    sede,
+    tipo_usuario: 'Trabajador',
+    estado: maestroEstado,
+    created_at: m.createdAt || new Date().toISOString(),
+    updated_at: m.updatedAt || new Date().toISOString(),
+  };
+}
+
+function mergeWorkersWithMaestro(
+  pesvWorkers: PesvWorker[],
+  maestroWorkers: PersonnelWorker[],
+  scopedSede?: string | null
+): PesvWorker[] {
+  const pesvByCedula = new Map<string, PesvWorker>();
+  pesvWorkers.forEach((w) => {
+    const ced = clampStr(w.cedula, 32);
+    if (ced) pesvByCedula.set(ced, w);
+  });
+
+  const usedPesvIds = new Set<string>();
+  const result: PesvWorker[] = [];
+
+  maestroWorkers.forEach((m) => {
+    const ced = clampStr(m.cedula, 32);
+    if (!ced) return;
+    const existing = pesvByCedula.get(ced);
+    const merged = mapMaestroToPesvWorker(m, existing);
+    if (!merged) return;
+    if (scopedSede && scopedSede !== 'TODAS' && mapSgsstSiteToPesv(merged.sede) !== scopedSede) {
+      return;
+    }
+    if (existing) usedPesvIds.add(existing.id);
+    result.push(merged);
+  });
+
+  pesvWorkers.forEach((w) => {
+    if (usedPesvIds.has(w.id)) return;
+    if (scopedSede && scopedSede !== 'TODAS' && mapSgsstSiteToPesv(w.sede) !== scopedSede) {
+      return;
+    }
+    result.push(w);
+  });
+
+  result.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || 'es'));
+  return result;
+}
+
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -779,7 +866,7 @@ export const pesvService = {
     const workersById = new Map(dataset.workers.map((w) => [w.id, w]));
 
     dataset.workers.forEach((w) => {
-      if (ops >= 400) return;
+      if (ops >= 400 || w.id.startsWith('maestro-')) return;
       const docId = sanitizeDocId(w.id);
       if (!existingIds.workers.has(docId)) {
         batch.set(doc(db!, 'pesv_trabajadores', docId), toFirestoreWorkerDoc(w, uid));
@@ -940,10 +1027,11 @@ export const pesvService = {
       });
     }
 
+    const maestroWorkers = storageService.getWorkers();
     const uid = getAuthenticatedUid();
     if (!db || !uid) {
       return {
-        workers: baseWorkers,
+        workers: mergeWorkersWithMaestro(baseWorkers, maestroWorkers, scopedSede),
         vehicles: baseVehicles,
         tickets: baseTickets,
         docs: baseDocs,
@@ -990,7 +1078,7 @@ export const pesvService = {
         sstAreas,
         disabledNames
       );
-      const mergedWorkers = mergeById(remoteWorkers, baseWorkers);
+      const mergedPersistedWorkers = mergeById(remoteWorkers, baseWorkers);
       const mergedVehicles = mergeById(remoteVehicles, baseVehicles);
       const mergedTickets = mergeById(remoteTickets, baseTickets);
       const mergedDocs = mergeById(remoteDocs, baseDocs);
@@ -998,7 +1086,7 @@ export const pesvService = {
       // Push any Drive/local items not yet in Firestore
       await this.syncPendingDriveOrLocalToFirestore(
         {
-          workers: mergedWorkers,
+          workers: mergedPersistedWorkers,
           vehicles: mergedVehicles,
           tickets: mergedTickets,
           docs: mergedDocs,
@@ -1013,7 +1101,7 @@ export const pesvService = {
       ).catch(() => {});
 
       writeLocalPesvStore({
-        workers: mergedWorkers,
+        workers: mergedPersistedWorkers,
         vehicles: mergedVehicles,
         tickets: mergedTickets,
         docs: mergedDocs,
@@ -1022,7 +1110,7 @@ export const pesvService = {
       });
 
       return {
-        workers: mergedWorkers,
+        workers: mergeWorkersWithMaestro(mergedPersistedWorkers, maestroWorkers, scopedSede),
         vehicles: mergedVehicles,
         tickets: mergedTickets,
         docs: mergedDocs,
@@ -1038,7 +1126,7 @@ export const pesvService = {
         // Fallback smoothly to Drive/local if permissions differ
       }
       return {
-        workers: baseWorkers,
+        workers: mergeWorkersWithMaestro(baseWorkers, maestroWorkers, scopedSede),
         vehicles: baseVehicles,
         tickets: baseTickets,
         docs: baseDocs,
@@ -1050,38 +1138,71 @@ export const pesvService = {
     }
   },
 
+  async ensureMaestroWorkerPersisted(workerId: string): Promise<PesvWorker | undefined> {
+    const store = readLocalPesvStore();
+    const existing = store.workers.find((w) => w.id === workerId);
+    if (existing) return existing;
+    if (!workerId.startsWith('maestro-')) return undefined;
+
+    const maestroMatch = storageService
+      .getWorkers()
+      .find((m) => `maestro-${sanitizeDocId(clampStr(m.cedula, 32))}` === workerId);
+    if (!maestroMatch) return undefined;
+
+    const mapped = mapMaestroToPesvWorker(maestroMatch);
+    if (!mapped) return undefined;
+
+    const uid = getAuthenticatedUid();
+    const persisted: PesvWorker = {
+      ...mapped,
+      ownerUid: uid || undefined,
+    };
+    store.workers.unshift(persisted);
+    writeLocalPesvStore(store);
+
+    if (pesvDriveService.canAutoSync()) {
+      await pesvDriveService.pushAction('savePesvWorker', { worker: persisted }).catch(() => {});
+    }
+    if (db && uid) {
+      const docId = sanitizeDocId(persisted.id);
+      await setDoc(doc(db, 'pesv_trabajadores', docId), toFirestoreWorkerDoc(persisted, uid), {
+        merge: true,
+      }).catch(() => {});
+    }
+    return persisted;
+  },
+
   async saveWorker(payload: Omit<PesvWorker, 'id'>, editingId?: string): Promise<void> {
     const store = readLocalPesvStore();
+    const cleanCedula = payload.cedula.trim();
     const dup = store.workers.find(
-      (w) => w.cedula.trim() === payload.cedula.trim() && w.id !== editingId
+      (w) => w.cedula.trim() === cleanCedula && w.id !== editingId
     );
-    if (dup) {
+    if (dup && editingId) {
       throw new Error(`Ya existe un trabajador registrado con la cédula ${payload.cedula}.`);
     }
 
     const now = new Date().toISOString();
     const uid = getAuthenticatedUid();
     let savedWorker: PesvWorker;
-    if (editingId) {
-      const idx = store.workers.findIndex((w) => w.id === editingId);
-      if (idx >= 0) {
-        savedWorker = { ...store.workers[idx], ...payload, updated_at: now };
-        store.workers[idx] = savedWorker;
-      } else {
-        savedWorker = {
-          id: editingId,
-          ownerUid: uid || undefined,
-          ...payload,
-          created_at: now,
-          updated_at: now,
-        };
-        store.workers.unshift(savedWorker);
-      }
+    const maestroWorker = storageService.getWorkerByCedula(cleanCedula);
+    const targetId =
+      editingId ||
+      dup?.id ||
+      (maestroWorker ? `maestro-${sanitizeDocId(cleanCedula)}` : crypto.randomUUID());
+
+    const idx = store.workers.findIndex(
+      (w) => w.id === targetId || w.cedula.trim() === cleanCedula
+    );
+    if (idx >= 0) {
+      savedWorker = { ...store.workers[idx], ...payload, cedula: cleanCedula, updated_at: now };
+      store.workers[idx] = savedWorker;
     } else {
       savedWorker = {
-        id: crypto.randomUUID(),
+        id: targetId,
         ownerUid: uid || undefined,
         ...payload,
+        cedula: cleanCedula,
         created_at: now,
         updated_at: now,
       };
@@ -1145,6 +1266,11 @@ export const pesvService = {
 
   async deleteWorker(workerId: string): Promise<void> {
     const store = readLocalPesvStore();
+    if (workerId.startsWith('maestro-') && !store.workers.some((w) => w.id === workerId)) {
+      throw new Error(
+        'Este trabajador proviene de la hoja Maestro de App_SST MG. Si no aplica en PESV, usa "Desactivar".'
+      );
+    }
     const hasHistory =
       store.vehicles.some((v) => v.trabajador_id === workerId) ||
       store.tickets.some((t) => t.trabajador_id === workerId);
@@ -1230,7 +1356,9 @@ export const pesvService = {
     }
     writeLocalPesvStore(store);
 
-    const owner = store.workers.find((w) => w.id === savedVehicle.trabajador_id);
+    const owner =
+      store.workers.find((w) => w.id === savedVehicle.trabajador_id) ||
+      (await this.ensureMaestroWorkerPersisted(savedVehicle.trabajador_id));
     if (pesvDriveService.canAutoSync()) {
       await pesvDriveService.pushAction('savePesvVehicle', {
         vehicle: savedVehicle,
@@ -1276,8 +1404,10 @@ export const pesvService = {
     store.tickets.unshift(saved);
     writeLocalPesvStore(store);
 
+    const owner =
+      store.workers.find((w) => w.id === saved.trabajador_id) ||
+      (await this.ensureMaestroWorkerPersisted(saved.trabajador_id));
     if (pesvDriveService.canAutoSync()) {
-      const owner = store.workers.find((w) => w.id === saved.trabajador_id);
       const veh = store.vehicles.find((v) => v.id === saved.vehiculo_id);
       await pesvDriveService.pushAction('savePesvTicket', {
         ticket: saved,
