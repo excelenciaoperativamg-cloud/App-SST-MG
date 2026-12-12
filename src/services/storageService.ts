@@ -654,7 +654,7 @@ const SEED_RECORDS: SSTRecord[] = [
     numeroRegistro: 'EXT-2026-001',
     menuId: 'd19d30b0',
     subMenuId: 'sub-em-1',
-    moduloNombre: 'Inspección Emergencias',
+    moduloNombre: 'Plan Emergencias',
     subModuloNombre: 'Extintores',
     fecha: '2026-02-15',
     sedeId: 'MG-MG',
@@ -1892,7 +1892,7 @@ export const storageService = {
         auditUser.email,
         auditUser.name,
         existingIdx === -1 ? 'CREAR' : 'EDITAR',
-        `Inspección Emergencias - ${targetSheet.sheetName}`,
+        `Plan Emergencias - ${targetSheet.sheetName}`,
         row.rowId,
         `${existingIdx === -1 ? 'Nuevo registro' : 'Actualización'} en hoja "${targetSheet.sheetName}"`
       );
@@ -1930,7 +1930,7 @@ export const storageService = {
         auditUser.email,
         auditUser.name,
         'EDITAR',
-        `Inspección Emergencias - ${targetSheet.sheetName}`,
+        `Plan Emergencias - ${targetSheet.sheetName}`,
         rowId,
         `Eliminación de registro ${rowId} de la hoja "${targetSheet.sheetName}"`
       );

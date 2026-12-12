@@ -26,7 +26,7 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
         Este módulo y formulario se encuentran inactivos
       </h2>
       <p className="text-xs text-slate-500 mt-2 max-w-lg mx-auto leading-relaxed">
-        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Inspección Emergencias</strong> y <strong>PESV (Movilidad Segura)</strong>. Los demás módulos se habilitarán progresivamente.
+        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Plan Emergencias</strong> y <strong>PESV (Movilidad Segura)</strong>. Los demás módulos se habilitarán progresivamente.
       </p>
       <div className="mt-6 flex items-center justify-center gap-3">
         <button
@@ -46,7 +46,7 @@ function MainApp() {
   const { isAuthenticated, user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeView, setActiveView] = useState('dashboard_sst');
-  const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-1');
+  const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
 
   // Public PESV QR routes (?vehiculo=... or ?comparendo=publico) work without SG-SST login
   const publicQrRoute = useMemo(() => {

@@ -117,7 +117,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
     } catch (err: any) {
       setStatus({
         type: 'error',
-        message: err?.message || 'Error al conectar con Inspección Emergencias en Drive.',
+        message: err?.message || 'Error al conectar con Plan Emergencias en Drive.',
       });
     } finally {
       setIsSyncing(false);
@@ -132,7 +132,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
     setSyncedSheets([]);
     setStatus({
       type: 'success',
-      message: 'Configuración dedicada de Inspección Emergencias eliminada.',
+      message: 'Configuración dedicada de Plan Emergencias eliminada.',
     });
   };
 
@@ -152,7 +152,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
                 Vinculación Multi-Hoja Google Sheets
               </span>
               <h2 className="text-lg font-bold text-white mt-1">
-                Conectar Archivo Drive — Inspección Emergencias
+                Conectar Archivo Drive — Plan Emergencias
               </h2>
             </div>
           </div>
@@ -174,7 +174,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
                 Archivo Destino en Drive:
               </span>
               <span className="font-bold text-[#0A2958] block mt-0.5">
-                Inspección Emergencias (Extintores, Cilindros, Camillas, etc.)
+                Plan Emergencias / Inspección Emergencias (18 formatos de inspección)
               </span>
               <span className="block text-[11px] text-slate-600 mt-0.5">
                 Cada hoja del libro se vincula automáticamente a su propio formulario y tabla.
@@ -217,7 +217,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
                     Ve a <strong>Implementar ➔ Administrar implementaciones ➔ Editar (✏️) ➔ Versión: Nueva versión ➔ Implementar</strong> (mantiene la misma URL, no cambias nada en Vercel).
                   </li>
                   <li>
-                    Si prefieres un script aparte para Inspección Emergencias, en Vercel usa el nombre distinto{' '}
+                    Si prefieres un script aparte para Plan Emergencias, en Vercel usa el nombre distinto{' '}
                     <code className="bg-white px-1.5 py-0.5 rounded border border-emerald-200">VITE_EMERGENCY_APPS_SCRIPT_URL</code> o pega esa segunda URL en el campo de abajo.
                   </li>
                 </ol>
@@ -225,7 +225,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
             ) : (
               <ol className="list-decimal pl-5 space-y-1.5 text-slate-700 leading-relaxed">
                 <li>
-                  Abre el archivo <strong>Inspección Emergencias</strong> en Google Drive dentro de la carpeta{' '}
+                  Abre el archivo <strong>Plan Emergencias</strong> (o Inspección Emergencias) en Google Drive dentro de la carpeta{' '}
                   <strong>{TARGET_DRIVE_FOLDER.name}</strong> y entra a{' '}
                   <strong>Extensiones ➔ Apps Script</strong>.
                 </li>
@@ -251,7 +251,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
           <form onSubmit={handleConnectAndSync} className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
             <div>
               <label className="block font-bold text-[#0A2958] mb-1">
-                URL de la Aplicación Web (Apps Script de Inspección Emergencias):
+                URL de la Aplicación Web (Apps Script de Plan Emergencias):
               </label>
               <div className="relative">
                 <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -271,7 +271,7 @@ export const EmergencyDriveConnectionModal: React.FC<EmergencyDriveConnectionMod
 
             <div>
               <label className="block font-bold text-[#0A2958] mb-1">
-                URL o ID del Archivo Google Sheets "Inspección Emergencias" (Opcional si el script está dentro del archivo):
+                URL o ID del Archivo Google Sheets "Plan Emergencias" (Opcional si el script está dentro del archivo):
               </label>
               <input
                 type="text"

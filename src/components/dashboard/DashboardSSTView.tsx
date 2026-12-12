@@ -21,6 +21,7 @@ import { EmergencySheetData } from '../../types/emergency';
 import { SedesCostosLineChart } from '../epp/SedesCostosLineChart';
 import { TipoEntregaBarChart } from '../epp/TipoEntregaBarChart';
 import { EPPEspecificoBreakdown } from '../epp/EPPEspecificoBreakdown';
+import { matchEmergencySheetsToSubmenus } from '../../utils/emergencyHelpers';
 
 interface DashboardSSTViewProps {
   onNavigateToView: (view: string, subMenuId?: string) => void;
@@ -167,14 +168,13 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
       bySedeCounts[s.codigo] = 0;
     });
 
+    const { matchedBySubId } = matchEmergencySheetsToSubmenus(
+      emergencyModule?.submenus || [],
+      visibleSheets
+    );
+
     (emergencyModule?.submenus || []).forEach((sub) => {
-      const target = normalizeKey(sub.nombre);
-      const matched =
-        visibleSheets.find((s) => normalizeKey(s.sheetName) === target) ||
-        visibleSheets.find((s) => {
-          const sk = normalizeKey(s.sheetName);
-          return sk.includes(target) || target.includes(sk);
-        });
+      const matched = matchedBySubId[sub.id];
 
       if (matched) {
         usedSheets.add(matched.sheetName);
@@ -503,7 +503,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
         )}
       </div>
 
-      {/* Consolidado de Inspección Emergencias */}
+      {/* Consolidado de Plan Emergencias */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
@@ -512,10 +512,10 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-[#0A2958]">
-                Resumen por Submódulo · Inspección Emergencias
+                Resumen por Submódulo · Plan Emergencias (Inspecciones)
               </h2>
               <p className="text-[11px] text-slate-500">
-                Distribución de inspecciones registradas en Extintores, Cilindros, Camillas y equipos de respuesta.
+                Distribución de inspecciones registradas en Salida Emergencias, Extintores, Cilindros de Gas, Camillas, Botiquines y equipos.
               </p>
             </div>
           </div>
@@ -525,7 +525,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
             onClick={() => onNavigateToView('emergencias')}
             className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0A2958] hover:text-[#E60000] transition-colors cursor-pointer self-start sm:self-auto"
           >
-            <span>Abrir módulo de Emergencias</span>
+            <span>Abrir Plan Emergencias</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

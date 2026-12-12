@@ -578,3 +578,125 @@ export const resolveLinkedEvaluationHeaderForImage = (
   return bestScore >= 5 ? bestMatch : null;
 };
 
+const SHEET_STOP_WORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'y', 'e']);
+const SHEET_GENERIC_WORDS = new Set(['botiquin', 'emergencia', 'emergencias', 'kit']);
+
+const toStem = (word: string): string => {
+  if (word.length > 4 && word.endsWith('es')) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith('s')) return word.slice(0, -1);
+  return word;
+};
+
+const extractSheetWords = (label: string): string[] => {
+  const cleaned = normalizeEmergencyHeader(label)
+    .replace(/\blava\s+ojos\b/g, 'lavaojos')
+    .replace(/[^a-z0-9\s]/g, ' ');
+  return cleaned
+    .split(/\s+/)
+    .filter((w) => w && !SHEET_STOP_WORDS.has(w))
+    .map(toStem);
+};
+
+/**
+ * Assigns each Google Drive emergency sheet to at most one submenu tab using exact,
+ * singular/plural, and distinguishing-token matching so similarly named forms
+ * (e.g. multiple Botiquines, Cilindros de Gas, Lava Ojos / Ducha Emergencia) match accurately.
+ */
+export const matchEmergencySheetsToSubmenus = <
+  TSub extends { id: string; nombre: string },
+  TSheet extends { sheetName: string }
+>(
+  submenus: TSub[],
+  sheets: TSheet[]
+): {
+  matchedBySubId: Record<string, TSheet | undefined>;
+  unmatchedSheets: TSheet[];
+} => {
+  const matchedBySubId: Record<string, TSheet | undefined> = {};
+  const usedSheetNames = new Set<string>();
+
+  // Pass 1: Exact normalized name match
+  for (const sub of submenus) {
+    const subNorm = normalizeEmergencyHeader(sub.nombre);
+    const exact = sheets.find(
+      (sh) =>
+        !usedSheetNames.has(sh.sheetName) &&
+        normalizeEmergencyHeader(sh.sheetName) === subNorm
+    );
+    if (exact) {
+      matchedBySubId[sub.id] = exact;
+      usedSheetNames.add(exact.sheetName);
+    }
+  }
+
+  // Pass 2: Exact stemmed word-set match (handles plural/singular and stopwords)
+  for (const sub of submenus) {
+    if (matchedBySubId[sub.id]) continue;
+    const subKey = extractSheetWords(sub.nombre).join(' ');
+    const found = sheets.find(
+      (sh) =>
+        !usedSheetNames.has(sh.sheetName) &&
+        extractSheetWords(sh.sheetName).join(' ') === subKey
+    );
+    if (found) {
+      matchedBySubId[sub.id] = found;
+      usedSheetNames.add(found.sheetName);
+    }
+  }
+
+  // Pass 3: Specific token overlap (e.g. "Cilindros" -> "Cilindros de Gas", "Botiquín MIPE" -> "Botiquín Caseta MIPE, MIRFE y Almacén")
+  for (const sub of submenus) {
+    if (matchedBySubId[sub.id]) continue;
+    const subWords = extractSheetWords(sub.nombre);
+    const subSpecific = subWords.filter((w) => !SHEET_GENERIC_WORDS.has(w));
+    const subFull = subWords.join(' ');
+
+    let bestSheet: TSheet | undefined;
+    let bestScore = 0;
+
+    for (const sh of sheets) {
+      if (usedSheetNames.has(sh.sheetName)) continue;
+      const shWords = extractSheetWords(sh.sheetName);
+      const shSpecific = shWords.filter((w) => !SHEET_GENERIC_WORDS.has(w));
+      const shFull = shWords.join(' ');
+
+      let score = 0;
+      if (shFull && subFull && (shFull.includes(subFull) || subFull.includes(shFull))) {
+        score += 6;
+      }
+
+      const sharedSpecific = subSpecific.filter((w) =>
+        shSpecific.some((sw) => sw === w || (w.length >= 4 && sw.length >= 4 && (sw.startsWith(w) || w.startsWith(sw))))
+      );
+
+      if (sharedSpecific.length === 0 && subSpecific.length > 0 && shSpecific.length > 0) {
+        continue;
+      }
+
+      score += sharedSpecific.length * 10;
+      const sharedGeneric = subWords.filter((w) => SHEET_GENERIC_WORDS.has(w) && shWords.includes(w));
+      score += sharedGeneric.length * 2;
+
+      // Penalize mismatched specific words (e.g. Botiquín Alturas vs Botiquín Enfermería)
+      const unmatchedShSpecific = shSpecific.filter(
+        (sw) => !subSpecific.some((w) => sw === w || (w.length >= 4 && sw.length >= 4 && (sw.startsWith(w) || w.startsWith(sw))))
+      );
+      score -= unmatchedShSpecific.length * 4;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestSheet = sh;
+      }
+    }
+
+    if (bestSheet && bestScore >= 6) {
+      matchedBySubId[sub.id] = bestSheet;
+      usedSheetNames.add(bestSheet.sheetName);
+    }
+  }
+
+  const unmatchedSheets = sheets.filter((sh) => !usedSheetNames.has(sh.sheetName));
+  return { matchedBySubId, unmatchedSheets };
+};
+
+

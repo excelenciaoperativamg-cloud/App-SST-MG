@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
 
-              {/* Inspección Emergencias */}
+              {/* Plan Emergencias */}
               <button
                 onClick={() => onNavigate('emergencias')}
                 className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
@@ -138,8 +138,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center gap-2.5">
                   <Flame className="h-4 w-4 text-orange-300 flex-shrink-0" />
                   <div className="text-left">
-                    <div className="leading-tight">Inspección Emergencias</div>
-                    <div className="text-[11px] opacity-90 font-normal">Extintores y Equipos</div>
+                    <div className="leading-tight">Plan Emergencias</div>
+                    <div className="text-[11px] opacity-90 font-normal">Inspecciones, Brigada y COE</div>
                   </div>
                 </div>
                 <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
