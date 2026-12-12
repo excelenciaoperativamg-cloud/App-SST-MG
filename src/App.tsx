@@ -48,6 +48,7 @@ function MainApp() {
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
   const [activeView, setActiveView] = useState('dashboard_sst');
+  const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
 
   // Show the navigation menu first when opening or logging in on mobile
@@ -115,6 +116,12 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
+  const handleSelectEmergencySection = (section: 'inspecciones' | 'brigada' | 'coe') => {
+    setActiveView('emergencias');
+    setActiveEmergencySection(section);
+    setSidebarOpen(false);
+  };
+
   return (
     <div className="app-container flex h-screen w-full overflow-hidden bg-slate-50 font-sans text-slate-800 antialiased">
       {/* Skip to Main Content Link for Accessibility */}
@@ -131,6 +138,8 @@ function MainApp() {
         onClose={() => setSidebarOpen(false)}
         activeView={activeView}
         onNavigate={handleNavigate}
+        activeEmergencySection={activeEmergencySection}
+        onSelectEmergencySection={handleSelectEmergencySection}
       />
 
       {/* Main Content Column */}
@@ -145,8 +154,11 @@ function MainApp() {
               <DashboardSSTView
                 onNavigateToView={(view, subMenuId) => {
                   setActiveView(view);
-                  if (view === 'emergencias' && subMenuId) {
-                    setActiveEmergencySubMenuId(subMenuId);
+                  if (view === 'emergencias') {
+                    setActiveEmergencySection('inspecciones');
+                    if (subMenuId) {
+                      setActiveEmergencySubMenuId(subMenuId);
+                    }
                   }
                 }}
               />
@@ -159,6 +171,8 @@ function MainApp() {
                 moduleId="d19d30b0"
                 activeSubMenuId={activeEmergencySubMenuId}
                 onSelectSubMenu={setActiveEmergencySubMenuId}
+                emergencySection={activeEmergencySection}
+                onSelectEmergencySection={setActiveEmergencySection}
               />
             )}
 

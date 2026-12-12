@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users2,
   Shield,
@@ -9,16 +9,24 @@ import {
   LayoutDashboard,
   Car,
   Flame,
+  ChevronDown,
+  ClipboardCheck,
+  ShieldAlert,
+  Radio,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
+
+type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   activeView: string;
   onNavigate: (view: string) => void;
+  activeEmergencySection?: EmergencySectionKey;
+  onSelectEmergencySection?: (section: EmergencySectionKey) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -26,9 +34,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
   activeView,
   onNavigate,
+  activeEmergencySection = 'inspecciones',
+  onSelectEmergencySection,
 }) => {
   const { user, logout } = useAuth();
   const { stats } = useSST();
+  const [emergenciasExpanded, setEmergenciasExpanded] = useState(
+    activeView === 'emergencias'
+  );
+
+  useEffect(() => {
+    if (activeView === 'emergencias') {
+      setEmergenciasExpanded(true);
+    }
+  }, [activeView]);
 
   const INACTIVE_MODULES = [
     { id: 'salud', nombre: 'Salud', submenus: ['Agenda Médica', 'Atenciones en Campo', 'Pausas Saludables', 'Reporte Salud'] },
@@ -126,26 +145,113 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
 
-              {/* Plan Emergencias */}
-              <button
-                onClick={() => onNavigate('emergencias')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  activeView === 'emergencias'
-                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
-                    : 'text-white bg-white/10 hover:bg-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Flame className="h-4 w-4 text-orange-300 flex-shrink-0" />
-                  <div className="text-left">
-                    <div className="leading-tight">Plan Emergencias</div>
-                    <div className="text-[11px] opacity-90 font-normal">Inspecciones, Brigada y COE</div>
+              {/* Plan Emergencias (Collapsible Submenu: Inspecciones, Brigada, COE) */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setEmergenciasExpanded((prev) => !prev)}
+                  aria-expanded={emergenciasExpanded}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                    activeView === 'emergencias'
+                      ? 'bg-white/20 text-white shadow-md ring-1 ring-orange-400/50'
+                      : 'text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Flame className="h-4 w-4 text-orange-300 flex-shrink-0" />
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight">Plan Emergencias</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">
+                        Inspecciones, Brigada y COE
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                  Activo
-                </span>
-              </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                      Activo
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                        emergenciasExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {emergenciasExpanded && (
+                  <div className="pl-3 space-y-1 pt-0.5">
+                    {(
+                      [
+                        {
+                          key: 'inspecciones' as const,
+                          label: 'Inspecciones',
+                          hint: '18 formularios',
+                          icon: ClipboardCheck,
+                          statusLabel: 'Activo',
+                        },
+                        {
+                          key: 'brigada' as const,
+                          label: 'Brigada',
+                          hint: 'Brigada de emergencias',
+                          icon: ShieldAlert,
+                          statusLabel: 'En construcción',
+                        },
+                        {
+                          key: 'coe' as const,
+                          label: 'COE',
+                          hint: 'Comité Operativo',
+                          icon: Radio,
+                          statusLabel: 'En construcción',
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const isSubActive =
+                        activeView === 'emergencias' &&
+                        activeEmergencySection === item.key;
+
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            if (onSelectEmergencySection) {
+                              onSelectEmergencySection(item.key);
+                            } else {
+                              onNavigate('emergencias');
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                            isSubActive
+                              ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                              : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isSubActive ? 'text-white' : 'text-orange-300'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <span
+                            className={`text-[10px] shrink-0 whitespace-nowrap ${
+                              isSubActive
+                                ? 'text-white/90 font-semibold'
+                                : item.key === 'inspecciones'
+                                ? 'text-emerald-300 font-semibold'
+                                : 'text-amber-300/90'
+                            }`}
+                          >
+                            {item.statusLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* PESV - MG Movilidad Segura */}
               <button

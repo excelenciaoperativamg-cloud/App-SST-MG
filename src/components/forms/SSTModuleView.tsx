@@ -11,9 +11,6 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   Link2,
-  ClipboardCheck,
-  ShieldAlert,
-  Radio,
   Wrench,
   ArrowLeft,
   ChevronDown,
@@ -50,6 +47,8 @@ interface SSTModuleViewProps {
   moduleId: string;
   activeSubMenuId?: string;
   onSelectSubMenu: (subId: string) => void;
+  emergencySection?: 'inspecciones' | 'brigada' | 'coe';
+  onSelectEmergencySection?: (section: 'inspecciones' | 'brigada' | 'coe') => void;
 }
 
 const EMERGENCY_MODULE_ID = 'd19d30b0';
@@ -94,6 +93,8 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
   moduleId,
   activeSubMenuId,
   onSelectSubMenu,
+  emergencySection: controlledEmergencySection,
+  onSelectEmergencySection,
 }) => {
   const { records, deleteRecord } = useSST();
   const { user, canEdit, canAdmin, activeSiteId, switchSite } = useAuth();
@@ -120,7 +121,18 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       ? activeSiteId || 'TODAS'
       : user?.siteId || 'TODAS';
   const [selectedEstado, setSelectedEstado] = useState<string>('TODOS');
-  const [emergencySection, setEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
+  const [internalEmergencySection, setInternalEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
+  const emergencySection = controlledEmergencySection ?? internalEmergencySection;
+  const setEmergencySection = useCallback(
+    (section: 'inspecciones' | 'brigada' | 'coe') => {
+      if (onSelectEmergencySection) {
+        onSelectEmergencySection(section);
+      } else {
+        setInternalEmergencySection(section);
+      }
+    },
+    [onSelectEmergencySection]
+  );
   const [isFormDropdownOpen, setIsFormDropdownOpen] = useState(false);
   const [formDropdownSearch, setFormDropdownSearch] = useState('');
   const formDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -238,12 +250,12 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
     };
   }, [handleSyncModuleDrive]);
 
-  // Switch back to Inspecciones automatically if navigated to a specific inspection form
+  // Keep uncontrolled section aligned when navigated directly to a specific inspection form
   useEffect(() => {
-    if (isEmergencyModule && activeSubMenuId) {
-      setEmergencySection('inspecciones');
+    if (isEmergencyModule && activeSubMenuId && !controlledEmergencySection) {
+      setInternalEmergencySection('inspecciones');
     }
-  }, [isEmergencyModule, activeSubMenuId]);
+  }, [isEmergencyModule, activeSubMenuId, controlledEmergencySection]);
 
   // Build unified tabs: official submenus + any extra sheets discovered in Drive workbook
   const moduleTabs = useMemo(() => {
@@ -701,9 +713,25 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       <div className="rounded-2xl bg-gradient-to-r from-[#0A2958] to-[#123970] p-6 text-white shadow-md">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-black text-white">{currentModule.nombre}</h1>
+            <h1 className="text-2xl font-black text-white">
+              {isEmergencyModule
+                ? `${currentModule.nombre} — ${
+                    emergencySection === 'inspecciones'
+                      ? 'Inspecciones'
+                      : emergencySection === 'brigada'
+                      ? 'Brigada'
+                      : 'COE'
+                  }`
+                : currentModule.nombre}
+            </h1>
             <p className="mt-1 text-xs text-slate-200 max-w-2xl">
-              {currentModule.descripcion}
+              {isEmergencyModule
+                ? emergencySection === 'inspecciones'
+                  ? 'Formularios de inspección de equipos, botiquines e infraestructura de emergencias.'
+                  : emergencySection === 'brigada'
+                  ? 'Conformación, capacitación, dotación y simulacros de la Brigada de Emergencias.'
+                  : 'Comité Operativo de Emergencias (COE), estructura de comando y protocolos por sede.'
+                : currentModule.descripcion}
             </p>
           </div>
 
@@ -781,7 +809,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       )}
 
       {/* Prompt to connect Plan Emergencias only for admin if Drive is not connected yet */}
-      {isEmergencyModule && emergencySheets.length === 0 && canAdmin() && !isEmergencyDriveConnected && !isSyncingDrive && (
+      {isEmergencyModule && emergencySection === 'inspecciones' && emergencySheets.length === 0 && canAdmin() && !isEmergencyDriveConnected && !isSyncingDrive && (
         <div className="rounded-xl border border-orange-200 bg-orange-50/80 p-4 text-xs text-orange-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-start gap-3">
             <FileSpreadsheet className="h-5 w-5 text-[#EA580C] flex-shrink-0 mt-0.5" />
@@ -801,134 +829,6 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
           >
             <Link2 className="h-4 w-4" />
             <span>Vincular Archivo Drive</span>
-          </button>
-        </div>
-      )}
-
-      {/* Three Sections for Plan Emergencias: Inspecciones, Brigada, COE */}
-      {isEmergencyModule && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <button
-            type="button"
-            onClick={() => setEmergencySection('inspecciones')}
-            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
-              emergencySection === 'inspecciones'
-                ? 'bg-[#0A2958] text-white border-[#0A2958] shadow-md ring-2 ring-[#EA580C]/40'
-                : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                  emergencySection === 'inspecciones'
-                    ? 'bg-white/15 text-orange-300'
-                    : 'bg-orange-50 text-[#EA580C] border border-orange-200'
-                }`}
-              >
-                <ClipboardCheck className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-black uppercase tracking-wide">Inspecciones</div>
-                <div
-                  className={`text-[11px] truncate ${
-                    emergencySection === 'inspecciones' ? 'text-slate-200' : 'text-slate-500'
-                  }`}
-                >
-                  {moduleTabs.length} formularios operativos
-                </div>
-              </div>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                emergencySection === 'inspecciones'
-                  ? 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30'
-                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-              }`}
-            >
-              Activo
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setEmergencySection('brigada')}
-            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
-              emergencySection === 'brigada'
-                ? 'bg-[#0A2958] text-white border-[#0A2958] shadow-md ring-2 ring-amber-400/50'
-                : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                  emergencySection === 'brigada'
-                    ? 'bg-white/15 text-amber-300'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }`}
-              >
-                <ShieldAlert className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-black uppercase tracking-wide">Brigada</div>
-                <div
-                  className={`text-[11px] truncate ${
-                    emergencySection === 'brigada' ? 'text-slate-200' : 'text-slate-500'
-                  }`}
-                >
-                  Brigada de emergencias
-                </div>
-              </div>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                emergencySection === 'brigada'
-                  ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                  : 'bg-amber-50 text-amber-800 border border-amber-200'
-              }`}
-            >
-              En construcción
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setEmergencySection('coe')}
-            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
-              emergencySection === 'coe'
-                ? 'bg-[#0A2958] text-white border-[#0A2958] shadow-md ring-2 ring-amber-400/50'
-                : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                  emergencySection === 'coe'
-                    ? 'bg-white/15 text-amber-300'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }`}
-              >
-                <Radio className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-black uppercase tracking-wide">COE</div>
-                <div
-                  className={`text-[11px] truncate ${
-                    emergencySection === 'coe' ? 'text-slate-200' : 'text-slate-500'
-                  }`}
-                >
-                  Comité Operativo de Emergencias
-                </div>
-              </div>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                emergencySection === 'coe'
-                  ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                  : 'bg-amber-50 text-amber-800 border border-amber-200'
-              }`}
-            >
-              En construcción
-            </span>
           </button>
         </div>
       )}
