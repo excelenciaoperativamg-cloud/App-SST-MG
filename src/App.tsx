@@ -44,9 +44,18 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
 
 function MainApp() {
   const { isAuthenticated, user } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const [activeView, setActiveView] = useState('dashboard_sst');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
+
+  // Show the navigation menu first when opening or logging in on mobile
+  React.useEffect(() => {
+    if (isAuthenticated && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(true);
+    }
+  }, [isAuthenticated]);
 
   // Public PESV QR routes (?vehiculo=... or ?comparendo=publico) work without SG-SST login
   const publicQrRoute = useMemo(() => {
