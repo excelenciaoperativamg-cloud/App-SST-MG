@@ -195,9 +195,6 @@ function MainApp() {
               <p className="font-semibold text-slate-700">
                 MG CONSULTORES S.A.S. &copy; {new Date().getFullYear()} – Plataforma Web Interna de Gestión SST
               </p>
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                Cumplimiento normativo Decreto 1072 de 2015 y Resolución 2400 de 1979 de Colombia.
-              </p>
             </footer>
           </div>
         </main>
