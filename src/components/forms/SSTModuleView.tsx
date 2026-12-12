@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
   Search,
@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   Trash2,
   Edit3,
-  ExternalLink,
   RefreshCw,
   FileSpreadsheet,
   CheckCircle2,
@@ -17,6 +16,10 @@ import {
   Radio,
   Wrench,
   ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Check,
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
@@ -118,7 +121,9 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       : user?.siteId || 'TODAS';
   const [selectedEstado, setSelectedEstado] = useState<string>('TODOS');
   const [emergencySection, setEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
-  const [viewMode, setViewMode] = useState<'table' | 'submodule_cards'>('table');
+  const [isFormDropdownOpen, setIsFormDropdownOpen] = useState(false);
+  const [formDropdownSearch, setFormDropdownSearch] = useState('');
+  const formDropdownRef = useRef<HTMLDivElement | null>(null);
   const [onlyRechargeAlerts, setOnlyRechargeAlerts] = useState(false);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [recordToEdit, setRecordToEdit] = useState<SSTRecord | null>(null);
@@ -128,6 +133,20 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
     emergencySheetName?: string;
     rowNumber?: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isFormDropdownOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        formDropdownRef.current &&
+        !formDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsFormDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isFormDropdownOpen]);
 
   // Refresh emergency sheets when storage changes
   useEffect(() => {
@@ -999,188 +1018,214 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
         </div>
       )}
 
-      {/* Submenu Navigation & View Mode Toggle */}
+      {/* Compact Inspection Form Dropdown Selector */}
       {(!isEmergencyModule || emergencySection === 'inspecciones') && (
         <>
-      {moduleTabs.length > 1 && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-3">
-          {/* Submenu Tabs */}
-          <div className="flex flex-wrap gap-1.5">
-            {moduleTabs.map((tab) => {
-              const isSelected = activeTab?.id === tab.id;
-              const count = tab.linkedSheet
-                ? getFilteredEmergencyRows(tab.linkedSheet, '').length
-                : records.filter((r) => {
-                    if (r.subMenuId !== tab.id) return false;
-                    if (selectedSede !== 'TODAS') {
-                      return (
-                        String(r.sedeId || '').trim().toUpperCase() ===
-                        selectedSede.trim().toUpperCase()
-                      );
-                    }
-                    return true;
-                  }).length;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectSubMenu(tab.id);
-                    setViewMode('table');
-                  }}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
-                    isSelected && viewMode === 'table'
-                      ? 'bg-[#0A2958] text-white shadow-sm ring-2 ring-[#0A2958]'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>{tab.nombre}</span>
-                  {tab.linkedSheet && (
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        isSelected && viewMode === 'table' ? 'bg-emerald-300' : 'bg-emerald-500'
-                      }`}
-                      title={`Vinculado a hoja Drive "${tab.linkedSheet.sheetName}"`}
-                    />
-                  )}
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
-                      isSelected && viewMode === 'table'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {count}
+      {moduleTabs.length > 1 && (() => {
+        const activeIndex = Math.max(
+          0,
+          moduleTabs.findIndex((t) => t.id === activeTab?.id)
+        );
+        const getTabCount = (tab: (typeof moduleTabs)[number]) =>
+          tab.linkedSheet
+            ? getFilteredEmergencyRows(tab.linkedSheet, '').length
+            : records.filter((r) => {
+                if (r.subMenuId !== tab.id) return false;
+                if (selectedSede !== 'TODAS') {
+                  return (
+                    String(r.sedeId || '').trim().toUpperCase() ===
+                    selectedSede.trim().toUpperCase()
+                  );
+                }
+                return true;
+              }).length;
+
+        const filteredTabs = formDropdownSearch.trim()
+          ? moduleTabs.filter((t) =>
+              normalizeSheetKey(t.nombre).includes(normalizeSheetKey(formDropdownSearch))
+            )
+          : moduleTabs;
+
+        const goRelativeTab = (delta: number) => {
+          const nextIdx = (activeIndex + delta + moduleTabs.length) % moduleTabs.length;
+          onSelectSubMenu(moduleTabs[nextIdx].id);
+          setIsFormDropdownOpen(false);
+        };
+
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              {/* Dropdown Selector */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    Formulario de Inspección ({activeIndex + 1} de {moduleTabs.length})
                   </span>
-                </button>
-              );
-            })}
-          </div>
+                  {activeTab?.linkedSheet && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      Drive: {activeTab.linkedSheet.sheetName}
+                    </span>
+                  )}
+                </div>
 
-          {/* View Mode Toggle: Cards vs Table */}
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'table'
-                  ? 'bg-white text-[#0A2958] shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Registros ({activeCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('submodule_cards')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'submodule_cards'
-                  ? 'bg-[#0A2958] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Catálogo de Submódulos ({moduleTabs.length})
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Submodule Cards View */}
-      {viewMode === 'submodule_cards' && moduleTabs.length > 1 && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wider">
-              Subprocesos e Inspecciones Disponibles ({currentModule.nombre})
-            </h2>
-            <span className="text-xs text-slate-500">
-              Selecciona un submódulo para ver sus registros o realizar una nueva inspección
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {moduleTabs.map((sub, idx) => {
-              const subCount = sub.linkedSheet
-                ? getFilteredEmergencyRows(sub.linkedSheet, '').length
-                : records.filter((r) => {
-                    if (r.subMenuId !== sub.id) return false;
-                    if (selectedSede !== 'TODAS') {
-                      return (
-                        String(r.sedeId || '').trim().toUpperCase() ===
-                        selectedSede.trim().toUpperCase()
-                      );
-                    }
-                    return true;
-                  }).length;
-              const cardHeaderBg = sub.headerColor || currentModule.headerColor || 'bg-[#0A2958]';
-              const cardButtonBg = sub.buttonColor || currentModule.buttonColor || 'bg-[#0A2958] hover:bg-blue-900';
-
-              return (
-                <article
-                  key={sub.id}
-                  className="flex flex-col rounded-2xl bg-white shadow-md border border-slate-200/90 overflow-hidden hover:shadow-xl hover:-translate-y-1 transition-all duration-200 group text-left"
-                >
-                  <div className={`${cardHeaderBg} px-5 py-4 flex items-center gap-3 relative transition-colors`}>
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-xs border border-white/30 flex-shrink-0 shadow-xs text-white font-black text-sm">
-                      {idx + 1}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-base font-bold text-white tracking-wide truncate">
-                        {sub.nombre}
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div className="p-5 flex flex-col justify-between flex-1 bg-white space-y-4">
-                    <div>
-                      <p className="text-xs sm:text-sm text-slate-600 font-normal leading-relaxed line-clamp-3 min-h-[42px]">
-                        {sub.descripcion}
-                      </p>
-
-                      <div className="mt-3 flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                        <span className="font-medium text-slate-600">Historial de inspecciones</span>
-                        <span className="font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md">
-                          {subCount} registros
+                <div className="flex items-center gap-2" ref={formDropdownRef}>
+                  <div className="relative flex-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFormDropdownOpen((prev) => !prev);
+                        setFormDropdownSearch('');
+                      }}
+                      aria-expanded={isFormDropdownOpen}
+                      aria-haspopup="listbox"
+                      className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-300 hover:border-[#0A2958] bg-slate-50/70 px-3.5 py-2.5 text-left transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0A2958] text-white text-[11px] font-black shrink-0">
+                          {activeIndex + 1}
+                        </span>
+                        <span className="text-xs sm:text-sm font-black text-[#0A2958] truncate">
+                          {activeTab?.nombre}
+                        </span>
+                        <span className="rounded-full bg-[#0A2958]/10 text-[#0A2958] px-2 py-0.5 text-[10px] font-bold shrink-0">
+                          {activeCount} reg.
                         </span>
                       </div>
-                    </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                          isFormDropdownOpen ? 'rotate-180 text-[#0A2958]' : ''
+                        }`}
+                      />
+                    </button>
 
-                    <div className="space-y-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectSubMenu(sub.id);
-                          setViewMode('table');
-                        }}
-                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-black uppercase tracking-wider text-white ${cardButtonBg} shadow-sm transition-all duration-150 flex items-center justify-center gap-2 group-hover:brightness-105 active:scale-[0.99] cursor-pointer`}
-                      >
-                        <span>ACCEDER</span>
-                        <ExternalLink className="h-4 w-4" />
-                      </button>
+                    {isFormDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1.5 z-30 rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                        <div className="p-2.5 border-b border-slate-100 bg-slate-50">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                            <input
+                              type="text"
+                              value={formDropdownSearch}
+                              onChange={(e) => setFormDropdownSearch(e.target.value)}
+                              placeholder="Buscar formulario (ej. Extintores, Botiquín)..."
+                              className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                            />
+                          </div>
+                        </div>
 
-                      {canEdit() && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectSubMenu(sub.id);
-                            handleCreateNew(sub);
-                          }}
-                          className="w-full py-1.5 px-3 rounded-lg text-[11px] font-bold text-[#0A2958] bg-blue-50 hover:bg-blue-100 transition-colors flex items-center justify-center gap-1.5 border border-blue-200/60 cursor-pointer"
+                        <div
+                          role="listbox"
+                          aria-label="Lista de formularios de inspección"
+                          className="max-h-72 overflow-y-auto divide-y divide-slate-100"
                         >
-                          <Plus className="h-3.5 w-3.5 text-[#E60000]" />
-                          <span>Diligenciar Inspección</span>
-                        </button>
-                      )}
-                    </div>
+                          {filteredTabs.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-slate-500">
+                              No se encontraron formularios con "{formDropdownSearch}".
+                            </div>
+                          ) : (
+                            filteredTabs.map((tab) => {
+                              const isSelected = activeTab?.id === tab.id;
+                              const count = getTabCount(tab);
+                              const originalNum =
+                                moduleTabs.findIndex((t) => t.id === tab.id) + 1;
+
+                              return (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={isSelected}
+                                  onClick={() => {
+                                    onSelectSubMenu(tab.id);
+                                    setIsFormDropdownOpen(false);
+                                    setFormDropdownSearch('');
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-xs transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#0A2958] text-white font-bold'
+                                      : 'text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                        isSelected
+                                          ? 'bg-white/20 text-white'
+                                          : 'bg-slate-100 text-slate-600'
+                                      }`}
+                                    >
+                                      {originalNum}
+                                    </span>
+                                    <span className="truncate font-semibold">
+                                      {tab.nombre}
+                                    </span>
+                                    {tab.linkedSheet && (
+                                      <span
+                                        className={`h-2 w-2 rounded-full shrink-0 ${
+                                          isSelected ? 'bg-emerald-300' : 'bg-emerald-500'
+                                        }`}
+                                        title={`Vinculado a hoja Drive "${tab.linkedSheet.sheetName}"`}
+                                      />
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        isSelected
+                                          ? 'bg-white/20 text-white'
+                                          : 'bg-slate-100 text-slate-600'
+                                      }`}
+                                    >
+                                      {count}
+                                    </span>
+                                    {isSelected && <Check className="w-3.5 h-3.5 text-emerald-300" />}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </article>
-              );
-            })}
+
+                  {/* Prev / Next Form Quick Switchers */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => goRelativeTab(-1)}
+                      title="Formulario anterior"
+                      className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0A2958] transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goRelativeTab(1)}
+                      title="Siguiente formulario"
+                      className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0A2958] transition-colors cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Form Description */}
+              {activeTab?.descripcion && (
+                <div className="lg:max-w-sm text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 leading-relaxed">
+                  {activeTab.descripcion}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Table View (Filters and Records) */}
-      {viewMode === 'table' && (
+      {(
         <div className="space-y-4">
           {activeTab?.formularioOficialPendiente && !linkedSheet && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900 flex items-start gap-3">

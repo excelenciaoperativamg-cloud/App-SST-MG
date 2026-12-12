@@ -5,12 +5,10 @@ import {
   DollarSign,
   Flame,
   Layers,
-  Shield,
   TrendingUp,
   Users,
   ArrowRight,
   FileSpreadsheet,
-  Car,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
@@ -263,7 +261,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
               Dashboard SST
             </h1>
             <p className="mt-1 text-xs text-slate-200 max-w-2xl">
-              Indicadores clave, costos por sede y comparativos de Entrega Epp´s MG e Inspección de Emergencias.
+              Indicadores clave, costos por sede y comparativos de Entrega Epp´s MG y Plan Emergencias.
             </p>
           </div>
 
@@ -293,33 +291,6 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
                 <span>Sede {user?.siteId}</span>
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => onNavigateToView('epp_delivery')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
-            >
-              <Shield className="w-4 h-4 text-emerald-300" />
-              <span>Ir a Entrega EPP</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateToView('emergencias')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
-            >
-              <Flame className="w-4 h-4 text-orange-300" />
-              <span>Ir a Emergencias</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateToView('pesv')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E60000] hover:bg-red-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
-            >
-              <Car className="w-4 h-4" />
-              <span>Abrir PESV</span>
-            </button>
           </div>
         </div>
       </div>
@@ -365,7 +336,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-slate-500 block">
-              Inspección Emergencias
+              Plan Emergencias
             </span>
             <div className="text-2xl font-black text-[#0A2958] mt-1 tabular-nums">
               {emergencySummary.totalEmergency}
