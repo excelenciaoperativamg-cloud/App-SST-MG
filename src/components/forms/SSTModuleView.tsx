@@ -177,14 +177,18 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
   }, []);
 
   const handleSyncModuleDrive = useCallback(async (silent = false) => {
-    setIsSyncingDrive(true);
-    if (!silent) setDriveBanner(null);
+    const force = !silent;
+    if (!silent) {
+      setIsSyncingDrive(true);
+      setDriveBanner(null);
+    }
 
     if (isEmergencyModule) {
-      const [emRes] = await Promise.all([
-        googleDriveService.syncEmergencySheetsFromDrive(),
-        googleDriveService.syncSSTRecordsFromDrive().catch(() => null),
-      ]);
+      const emRes = await googleDriveService.syncEmergencySheetsFromDrive(
+        undefined,
+        undefined,
+        { force }
+      );
       setIsSyncingDrive(false);
 
       if (emRes.success) {
@@ -211,7 +215,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       return;
     }
 
-    const sstRes = await googleDriveService.syncSSTRecordsFromDrive();
+    const sstRes = await googleDriveService.syncSSTRecordsFromDrive({ force });
     setIsSyncingDrive(false);
 
     if (sstRes.success) {
@@ -1606,8 +1610,8 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
           onClose={() => setIsEmergencyFormOpen(false)}
           sheet={linkedSheet || null}
           rowToEdit={emergencyRowToEdit}
-          onSaved={(message) => {
-            setDriveBanner({ type: 'success', message });
+          onSaved={(message, statusType = 'success') => {
+            setDriveBanner({ type: statusType, message });
           }}
         />
       )}

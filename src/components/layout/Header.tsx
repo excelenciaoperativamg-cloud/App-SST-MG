@@ -87,7 +87,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             if (googleDriveService.isConnectedAutomatically() && !isSyncing) {
               setIsSyncing(true);
               try {
-                await googleDriveService.syncAllFormsFromDrive();
+                await googleDriveService.syncAllFormsFromDrive({ force: true });
                 refreshData();
               } finally {
                 setIsSyncing(false);

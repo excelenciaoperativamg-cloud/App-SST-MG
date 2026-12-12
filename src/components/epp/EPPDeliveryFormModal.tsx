@@ -223,7 +223,6 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
   const [observaciones, setObservaciones] = useState('');
   const [matchedWorker, setMatchedWorker] = useState<PersonnelWorker | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [driveSyncing, setDriveSyncing] = useState(false);
 
   // Cerrar desplegables al hacer clic fuera
   useEffect(() => {
@@ -558,24 +557,7 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       createdBy: editingDelivery?.createdBy || user?.email || 'sst@mgconsultores.com',
     };
 
-    // Attempt automatic save to Drive (Apps Script Web App or Google OAuth)
-    let driveResult: { success: boolean; message: string; needsConfig?: boolean } | undefined;
-    if (googleDriveService.isConnectedAutomatically()) {
-      setDriveSyncing(true);
-      try {
-        driveResult = await googleDriveService.appendEntregaEPPRecord(record);
-      } catch (err: any) {
-        console.warn('Sync to drive warning:', err);
-        driveResult = {
-          success: false,
-          message: err?.message || 'Error al sincronizar con Google Drive.',
-        };
-      } finally {
-        setDriveSyncing(false);
-      }
-    }
-
-    onSave(record, driveResult);
+    onSave(record);
   };
 
   if (!isOpen) return null;
@@ -1217,20 +1199,10 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={driveSyncing}
-              className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-[#E60000] to-[#b30000] hover:from-[#c40000] hover:to-[#990000] text-white rounded-xl font-bold shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-75"
+              className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-[#E60000] to-[#b30000] hover:from-[#c40000] hover:to-[#990000] text-white rounded-xl font-bold shadow-md hover:shadow-lg transition-all cursor-pointer"
             >
-              {driveSyncing ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Guardando registro...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                  <span>Guardar registro</span>
-                </>
-              )}
+              <CheckCircle2 className="w-4 h-4 text-white" />
+              <span>Guardar registro</span>
             </button>
           </div>
         </form>

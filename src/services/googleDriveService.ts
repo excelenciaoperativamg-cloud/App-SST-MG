@@ -65,6 +65,53 @@ let cachedAccessToken: string | null = null;
 let cachedGoogleUser: FirebaseUser | null = null;
 let isSigningIn = false;
 
+const AUTO_SYNC_TTL_MS = 120_000;
+let inFlightMainSync: Promise<{
+  success: boolean;
+  records: EntregaEPPMGRecord[];
+  message: string;
+  hasSSTRecords?: boolean;
+}> | null = null;
+let lastMainSyncSuccessAt = 0;
+
+let inFlightEmergencySync: Promise<{
+  success: boolean;
+  spreadsheetId?: string;
+  spreadsheetName?: string;
+  sheets: EmergencySheetData[];
+  message: string;
+  needsConfig?: boolean;
+}> | null = null;
+let lastEmergencySyncSuccessAt = 0;
+
+let inFlightSstSync: Promise<{
+  success: boolean;
+  records: SSTRecord[];
+  message: string;
+  needsConfig?: boolean;
+}> | null = null;
+let lastSstSyncSuccessAt = 0;
+
+let inFlightAllSync: Promise<{ success: boolean; message: string }> | null = null;
+let lastAllSyncSuccessAt = 0;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 25000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export interface DriveFileInfo {
   id: string;
   name: string;
@@ -667,11 +714,33 @@ export const googleDriveService = {
   /**
    * Full automatic synchronization via Google Apps Script Web App (no OAuth popup required)
    */
-  async syncFromAppsScript(customUrl?: string): Promise<{
+  async syncFromAppsScript(
+    customUrl?: string,
+    options?: { force?: boolean }
+  ): Promise<{
     success: boolean;
     records: EntregaEPPMGRecord[];
     message: string;
+    hasSSTRecords?: boolean;
   }> {
+    const isDefaultTarget = !customUrl;
+    if (
+      isDefaultTarget &&
+      !options?.force &&
+      Date.now() - lastMainSyncSuccessAt < AUTO_SYNC_TTL_MS
+    ) {
+      return {
+        success: true,
+        records: storageService.getEntregaEPPRecords(),
+        message: 'Datos de Entrega Epp´s MG actualizados.',
+        hasSSTRecords: true,
+      };
+    }
+
+    if (isDefaultTarget && inFlightMainSync) {
+      return inFlightMainSync;
+    }
+
     const targetUrl = (customUrl ?? this.getAppsScriptUrl()).trim();
     if (!targetUrl) {
       return {
@@ -681,77 +750,100 @@ export const googleDriveService = {
       };
     }
 
-    try {
-      const separator = targetUrl.includes('?') ? '&' : '?';
-      const res = await fetch(`${targetUrl}${separator}action=getAll`, {
-        method: 'GET',
-        redirect: 'follow',
-      });
+    const runSync = async () => {
+      try {
+        const separator = targetUrl.includes('?') ? '&' : '?';
+        const res = await fetchWithTimeout(`${targetUrl}${separator}action=getAll`, {
+          method: 'GET',
+          redirect: 'follow',
+        });
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
 
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.message || 'Error ejecutando doGet en Apps Script.');
-      }
+        const data = await res.json();
+        if (!data.success) {
+          throw new Error(data.message || 'Error ejecutando doGet en Apps Script.');
+        }
 
-      const records: EntregaEPPMGRecord[] = Array.isArray(data.deliveries) ? data.deliveries : [];
-      if (Array.isArray(data.deliveries)) {
-        storageService.syncDeliveriesFromRemote(records);
-      }
+        const records: EntregaEPPMGRecord[] = Array.isArray(data.deliveries) ? data.deliveries : [];
+        const hasSSTRecords = Array.isArray(data.sstRecords);
 
-      if (Array.isArray(data.epps) && data.epps.length > 0) {
-        storageService.setEPPCatalog(data.epps);
-      }
-      if (Array.isArray(data.labores) && data.labores.length > 0) {
-        storageService.setLabores(data.labores);
-      }
-      if (Array.isArray(data.areas) && data.areas.length > 0) {
-        storageService.setAreas(data.areas);
-      }
-      if (Array.isArray(data.tiposEntrega) && data.tiposEntrega.length > 0) {
-        storageService.setTiposEntrega(data.tiposEntrega);
-      }
-      if (Array.isArray(data.maestro) && data.maestro.length > 0) {
-        storageService.replaceWorkersFromRemote(data.maestro);
-      }
-      if (Array.isArray(data.sstRecords)) {
-        storageService.syncSSTRecordsFromRemote(data.sstRecords);
-      }
-      if (Array.isArray(data.emergencySheets) && data.emergencySheets.length > 0) {
-        storageService.setEmergencySheets(data.emergencySheets);
-      }
-      if (data.responsablesSST) {
-        this.processResponsablesSSTPayload(data.responsablesSST);
-      }
-      if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
-        const headers = Object.keys(data.usuarios[0]);
-        const rows = [
-          headers,
-          ...data.usuarios.map((u: Record<string, any>) => headers.map((h) => u[h] ?? '')),
-        ];
-        const parsed = this.parseUsersRows(rows);
-        if (parsed.length > 0) {
-          this.persistUsers(parsed);
+        storageService.batchUpdate(() => {
+          if (Array.isArray(data.deliveries)) {
+            storageService.syncDeliveriesFromRemote(records);
+          }
+          if (Array.isArray(data.epps) && data.epps.length > 0) {
+            storageService.setEPPCatalog(data.epps);
+          }
+          if (Array.isArray(data.labores) && data.labores.length > 0) {
+            storageService.setLabores(data.labores);
+          }
+          if (Array.isArray(data.areas) && data.areas.length > 0) {
+            storageService.setAreas(data.areas);
+          }
+          if (Array.isArray(data.tiposEntrega) && data.tiposEntrega.length > 0) {
+            storageService.setTiposEntrega(data.tiposEntrega);
+          }
+          if (Array.isArray(data.maestro) && data.maestro.length > 0) {
+            storageService.replaceWorkersFromRemote(data.maestro);
+          }
+          if (Array.isArray(data.sstRecords)) {
+            storageService.syncSSTRecordsFromRemote(data.sstRecords);
+          }
+          if (Array.isArray(data.emergencySheets) && data.emergencySheets.length > 0) {
+            storageService.setEmergencySheets(data.emergencySheets);
+          }
+          if (data.responsablesSST) {
+            this.processResponsablesSSTPayload(data.responsablesSST);
+          }
+          if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
+            const headers = Object.keys(data.usuarios[0]);
+            const rows = [
+              headers,
+              ...data.usuarios.map((u: Record<string, any>) => headers.map((h) => u[h] ?? '')),
+            ];
+            const parsed = this.parseUsersRows(rows);
+            if (parsed.length > 0) {
+              this.persistUsers(parsed);
+            }
+          }
+        });
+
+        localStorage.setItem('mg_sst_drive_last_sync', new Date().toISOString());
+        lastMainSyncSuccessAt = Date.now();
+        if (hasSSTRecords) {
+          lastSstSyncSuccessAt = Date.now();
+        }
+
+        return {
+          success: true,
+          records,
+          hasSSTRecords,
+          message: `Sincronización automática exitosa con "${data.spreadsheetName || 'Entrega Epp´s MG'}" (${records.length} registros).`,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          records: [],
+          message:
+            err?.name === 'AbortError'
+              ? 'La sincronización superó el tiempo de espera. Intenta nuevamente.'
+              : `Error al sincronizar vía Apps Script: ${err.message || 'Error de red'}`,
+        };
+      } finally {
+        if (isDefaultTarget) {
+          inFlightMainSync = null;
         }
       }
+    };
 
-      localStorage.setItem('mg_sst_drive_last_sync', new Date().toISOString());
-
-      return {
-        success: true,
-        records,
-        message: `Sincronización automática exitosa con "${data.spreadsheetName || 'Entrega Epp´s MG'}" (${records.length} registros).`,
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        records: [],
-        message: `Error al sincronizar vía Apps Script: ${err.message || 'Error de red'}`,
-      };
+    const promise = runSync();
+    if (isDefaultTarget) {
+      inFlightMainSync = promise;
     }
+    return promise;
   },
 
   /**
@@ -774,21 +866,25 @@ export const googleDriveService = {
         const cleanCodigoEpp = (record.Código_Epp || '').split(' - ')[0].trim();
         const cleanEpp = (record.Epp || '').trim();
 
-        const res = await fetch(webAppUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain;charset=utf-8',
-          },
-          redirect: 'follow',
-          body: JSON.stringify({
-            action: 'appendEntregaEPP',
-            record: {
-              ...record,
-              Código_Epp: cleanCodigoEpp,
-              Epp: cleanEpp,
+        const res = await fetchWithTimeout(
+          webAppUrl,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8',
             },
-          }),
-        });
+            redirect: 'follow',
+            body: JSON.stringify({
+              action: 'appendEntregaEPP',
+              record: {
+                ...record,
+                Código_Epp: cleanCodigoEpp,
+                Epp: cleanEpp,
+              },
+            }),
+          },
+          35000
+        );
 
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
@@ -1007,9 +1103,9 @@ export const googleDriveService = {
    * Sync deliveries from Google Sheets "Entrega Epp´s MG"
    * Uses Apps Script Web App automatically if configured, else falls back to OAuth Sheets API.
    */
-  async fetchDeliveriesFromDrive(): Promise<{ success: boolean; records: EntregaEPPMGRecord[]; message: string; needsConfig?: boolean }> {
+  async fetchDeliveriesFromDrive(options?: { force?: boolean }): Promise<{ success: boolean; records: EntregaEPPMGRecord[]; message: string; needsConfig?: boolean }> {
     if (this.isAppsScriptConfigured()) {
-      return await this.syncFromAppsScript();
+      return await this.syncFromAppsScript(undefined, options);
     }
 
     if (!cachedAccessToken) {
@@ -1183,7 +1279,8 @@ export const googleDriveService = {
 
   async syncEmergencySheetsFromDrive(
     customUrl?: string,
-    customSpreadsheetId?: string
+    customSpreadsheetId?: string,
+    options?: { force?: boolean }
   ): Promise<{
     success: boolean;
     spreadsheetId?: string;
@@ -1192,86 +1289,129 @@ export const googleDriveService = {
     message: string;
     needsConfig?: boolean;
   }> {
+    const isDefaultTarget = !customUrl && !customSpreadsheetId;
+    if (
+      isDefaultTarget &&
+      !options?.force &&
+      Date.now() - lastEmergencySyncSuccessAt < AUTO_SYNC_TTL_MS
+    ) {
+      return {
+        success: true,
+        spreadsheetId: this.getEmergencySpreadsheetId(),
+        spreadsheetName: this.getEmergencySpreadsheetName(),
+        sheets: storageService.getEmergencySheets(),
+        message: 'Hojas de Plan Emergencias actualizadas.',
+      };
+    }
+
+    if (isDefaultTarget && inFlightEmergencySync) {
+      return inFlightEmergencySync;
+    }
+
     const targetUrl = (customUrl ?? this.getEffectiveEmergencyAppsScriptUrl()).trim();
     const targetSpreadsheetId = extractSpreadsheetId(
       customSpreadsheetId ?? this.getEmergencySpreadsheetId()
     );
 
     if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
-      try {
-        const separator = targetUrl.includes('?') ? '&' : '?';
-        const idParam = targetSpreadsheetId
-          ? `&spreadsheetId=${encodeURIComponent(targetSpreadsheetId)}`
-          : '';
-        const res = await fetch(`${targetUrl}${separator}action=getEmergencySheets${idParam}`, {
-          method: 'GET',
-          redirect: 'follow',
-        });
+      const runAppsScriptSync = async () => {
+        try {
+          const separator = targetUrl.includes('?') ? '&' : '?';
+          const idParam = targetSpreadsheetId
+            ? `&spreadsheetId=${encodeURIComponent(targetSpreadsheetId)}`
+            : '';
+          const res = await fetchWithTimeout(
+            `${targetUrl}${separator}action=getEmergencySheets${idParam}`,
+            {
+              method: 'GET',
+              redirect: 'follow',
+            }
+          );
 
-        if (!res.ok) {
-          throw new Error(`El servidor respondió HTTP ${res.status}`);
-        }
+          if (!res.ok) {
+            throw new Error(`El servidor respondió HTTP ${res.status}`);
+          }
 
-        const data = await res.json();
-        if (!data.success) {
-          throw new Error(data.message || 'No se pudo leer el archivo Inspección Emergencias.');
-        }
+          const data = await res.json();
+          if (!data.success) {
+            throw new Error(data.message || 'No se pudo leer el archivo Plan Emergencias.');
+          }
 
-        if (!Array.isArray(data.sheets)) {
+          if (!Array.isArray(data.sheets)) {
+            return {
+              success: false,
+              sheets: [],
+              needsConfig: true,
+              message:
+                'El Apps Script conectado en VITE_APPS_SCRIPT_URL es de una versión anterior (solo lee Entrega Epp´s MG). Actualiza el script en Apps Script con "Nueva versión" para habilitar Plan Emergencias usando esa misma variable.',
+            };
+          }
+
+          const rawSheets: EmergencySheetData[] = data.sheets;
+          if (rawSheets.length > 0 && typeof rawSheets[0] === 'string') {
+            throw new Error(
+              'El Apps Script conectado devolvió solo nombres de hojas. Actualiza el script con la versión más reciente.'
+            );
+          }
+
+          const sheets = rawSheets.filter(
+            (s) => s && !storageService.isExcludedEmergencySheet(s.sheetName)
+          );
+
+          storageService.batchUpdate(() => {
+            storageService.setEmergencySheets(rawSheets);
+            if (data.responsablesSST) {
+              this.processResponsablesSSTPayload(data.responsablesSST);
+            }
+          });
+
+          if (
+            !data.responsablesSST &&
+            !rawSheets.some((s) => s && storageService.isResponsablesSSTSheetName(s.sheetName)) &&
+            cachedAccessToken
+          ) {
+            await this.fetchResponsablesSSTViaOAuth(
+              data.spreadsheetId ? String(data.spreadsheetId) : undefined
+            ).catch(() => null);
+          }
+
+          if (data.spreadsheetId) {
+            localStorage.setItem(EMERGENCY_SPREADSHEET_ID_KEY, String(data.spreadsheetId));
+          }
+          if (data.spreadsheetName) {
+            localStorage.setItem(EMERGENCY_SPREADSHEET_NAME_KEY, String(data.spreadsheetName));
+          }
+          localStorage.setItem(EMERGENCY_LAST_SYNC_KEY, new Date().toISOString());
+          lastEmergencySyncSuccessAt = Date.now();
+
+          return {
+            success: true,
+            spreadsheetId: data.spreadsheetId,
+            spreadsheetName: data.spreadsheetName || 'Plan Emergencias',
+            sheets,
+            message: `Sincronizadas ${sheets.length} hojas de "${data.spreadsheetName || 'Plan Emergencias'}".`,
+          };
+        } catch (err: any) {
           return {
             success: false,
             sheets: [],
-            needsConfig: true,
             message:
-              'El Apps Script conectado en VITE_APPS_SCRIPT_URL es de una versión anterior (solo lee Entrega Epp´s MG). Actualiza el script en Apps Script con "Nueva versión" para habilitar Inspección Emergencias usando esa misma variable.',
+              err?.name === 'AbortError'
+                ? 'La sincronización de Plan Emergencias superó el tiempo de espera.'
+                : `Error al sincronizar Plan Emergencias: ${err?.message || 'Error de red'}`,
           };
+        } finally {
+          if (isDefaultTarget) {
+            inFlightEmergencySync = null;
+          }
         }
+      };
 
-        const rawSheets: EmergencySheetData[] = data.sheets;
-        if (rawSheets.length > 0 && typeof rawSheets[0] === 'string') {
-          throw new Error(
-            'El Apps Script conectado devolvió solo nombres de hojas. Actualiza el script con la versión más reciente.'
-          );
-        }
-
-        const sheets = rawSheets.filter(
-          (s) => s && !storageService.isExcludedEmergencySheet(s.sheetName)
-        );
-
-        storageService.setEmergencySheets(rawSheets);
-        if (data.responsablesSST) {
-          this.processResponsablesSSTPayload(data.responsablesSST);
-        } else if (
-          !rawSheets.some((s) => s && storageService.isResponsablesSSTSheetName(s.sheetName)) &&
-          cachedAccessToken
-        ) {
-          await this.fetchResponsablesSSTViaOAuth(
-            data.spreadsheetId ? String(data.spreadsheetId) : undefined
-          ).catch(() => null);
-        }
-
-        if (data.spreadsheetId) {
-          localStorage.setItem(EMERGENCY_SPREADSHEET_ID_KEY, String(data.spreadsheetId));
-        }
-        if (data.spreadsheetName) {
-          localStorage.setItem(EMERGENCY_SPREADSHEET_NAME_KEY, String(data.spreadsheetName));
-        }
-        localStorage.setItem(EMERGENCY_LAST_SYNC_KEY, new Date().toISOString());
-
-        return {
-          success: true,
-          spreadsheetId: data.spreadsheetId,
-          spreadsheetName: data.spreadsheetName || 'Inspección Emergencias',
-          sheets,
-          message: `Sincronizadas ${sheets.length} hojas de "${data.spreadsheetName || 'Inspección Emergencias'}".`,
-        };
-      } catch (err: any) {
-        return {
-          success: false,
-          sheets: [],
-          message: `Error al sincronizar Inspección Emergencias: ${err?.message || 'Error de red'}`,
-        };
+      const promise = runAppsScriptSync();
+      if (isDefaultTarget) {
+        inFlightEmergencySync = promise;
       }
+      return promise;
     }
 
     // OAuth fallback when user is signed in with Google
@@ -1491,19 +1631,23 @@ export const googleDriveService = {
     if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
       try {
         const spreadsheetId = this.getEmergencySpreadsheetId();
-        const res = await fetch(targetUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          redirect: 'follow',
-          body: JSON.stringify({
-            action: 'appendEmergencyRow',
-            spreadsheetId,
-            sheetName,
-            rowId: row.rowId,
-            rowNumber: row.rowNumber,
-            values: row.values,
-          }),
-        });
+        const res = await fetchWithTimeout(
+          targetUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            redirect: 'follow',
+            body: JSON.stringify({
+              action: 'appendEmergencyRow',
+              spreadsheetId,
+              sheetName,
+              rowId: row.rowId,
+              rowNumber: row.rowNumber,
+              values: row.values,
+            }),
+          },
+          35000
+        );
 
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
@@ -1636,42 +1780,62 @@ export const googleDriveService = {
   // TODOS LOS FORMULARIOS SST (Registros_SST en App_SST MG / Drive)
   // ============================================================================
 
-  async syncSSTRecordsFromDrive(): Promise<{
+  async syncSSTRecordsFromDrive(options?: { force?: boolean }): Promise<{
     success: boolean;
     records: SSTRecord[];
     message: string;
     needsConfig?: boolean;
   }> {
+    if (!options?.force && Date.now() - lastSstSyncSuccessAt < AUTO_SYNC_TTL_MS) {
+      return {
+        success: true,
+        records: storageService.getRecords(),
+        message: 'Registros SST actualizados.',
+      };
+    }
+
+    if (inFlightSstSync) {
+      return inFlightSstSync;
+    }
+
     const targetUrl = this.getAppsScriptUrl();
 
     if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
-      try {
-        const separator = targetUrl.includes('?') ? '&' : '?';
-        const res = await fetch(`${targetUrl}${separator}action=getSSTRecords`, {
-          method: 'GET',
-          redirect: 'follow',
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (!data.success) {
-          throw new Error(data.message || 'No se pudieron obtener los registros SST de Drive.');
+      const runSstSync = async () => {
+        try {
+          const separator = targetUrl.includes('?') ? '&' : '?';
+          const res = await fetchWithTimeout(`${targetUrl}${separator}action=getSSTRecords`, {
+            method: 'GET',
+            redirect: 'follow',
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (!data.success) {
+            throw new Error(data.message || 'No se pudieron obtener los registros SST de Drive.');
+          }
+          const remoteRecords: SSTRecord[] = Array.isArray(data.records) ? data.records : [];
+          if (remoteRecords.length > 0) {
+            storageService.syncSSTRecordsFromRemote(remoteRecords);
+          }
+          lastSstSyncSuccessAt = Date.now();
+          return {
+            success: true,
+            records: remoteRecords,
+            message: `Sincronizados ${remoteRecords.length} registros SST desde "${data.spreadsheetName || 'App_SST MG'}".`,
+          };
+        } catch (err: any) {
+          return {
+            success: false,
+            records: [],
+            message: `Error al sincronizar formularios SST: ${err?.message || 'Error de red'}`,
+          };
+        } finally {
+          inFlightSstSync = null;
         }
-        const remoteRecords: SSTRecord[] = Array.isArray(data.records) ? data.records : [];
-        if (remoteRecords.length > 0) {
-          storageService.syncSSTRecordsFromRemote(remoteRecords);
-        }
-        return {
-          success: true,
-          records: remoteRecords,
-          message: `Sincronizados ${remoteRecords.length} registros SST desde "${data.spreadsheetName || 'App_SST MG'}".`,
-        };
-      } catch (err: any) {
-        return {
-          success: false,
-          records: [],
-          message: `Error al sincronizar formularios SST: ${err?.message || 'Error de red'}`,
-        };
-      }
+      };
+
+      inFlightSstSync = runSstSync();
+      return inFlightSstSync;
     }
 
     if (cachedAccessToken) {
@@ -1769,15 +1933,19 @@ export const googleDriveService = {
 
     if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
       try {
-        const res = await fetch(targetUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          redirect: 'follow',
-          body: JSON.stringify({
-            action: 'appendSSTRecord',
-            record,
-          }),
-        });
+        const res = await fetchWithTimeout(
+          targetUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            redirect: 'follow',
+            body: JSON.stringify({
+              action: 'appendSSTRecord',
+              record,
+            }),
+          },
+          35000
+        );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!data.success) {
@@ -1900,7 +2068,7 @@ export const googleDriveService = {
   /**
    * Sincronización automática unificada para TODOS los formularios y módulos de Drive
    */
-  async syncAllFormsFromDrive(): Promise<{ success: boolean; message: string }> {
+  async syncAllFormsFromDrive(options?: { force?: boolean }): Promise<{ success: boolean; message: string }> {
     const canPesvSync = pesvDriveService.canAutoSync();
     if (!this.isConnectedAutomatically() && !canPesvSync) {
       return {
@@ -1909,28 +2077,67 @@ export const googleDriveService = {
       };
     }
 
-    const tasks: Promise<any>[] = [];
-    if (this.isAppsScriptConfigured()) {
-      tasks.push(this.syncFromAppsScript().catch(() => null));
-    } else if (this.isAuthenticated()) {
-      tasks.push(this.syncUsersFromDrive(TARGET_DRIVE_FOLDER.id).catch(() => null));
-      tasks.push(this.fetchDeliveriesFromDrive().catch(() => null));
+    if (!options?.force && Date.now() - lastAllSyncSuccessAt < AUTO_SYNC_TTL_MS) {
+      return {
+        success: true,
+        message: 'Formularios sincronizados recientemente.',
+      };
     }
 
-    if (this.isEmergencyDriveConfigured()) {
-      tasks.push(this.syncEmergencySheetsFromDrive().catch(() => null));
+    if (inFlightAllSync) {
+      return inFlightAllSync;
     }
 
-    if (canPesvSync) {
-      tasks.push(pesvDriveService.tryAutoSyncFromDrive().catch(() => null));
-    }
+    const runAll = async () => {
+      try {
+        const tasks: Promise<any>[] = [];
+        let mainSyncPromise: Promise<{
+          success: boolean;
+          records: EntregaEPPMGRecord[];
+          message: string;
+          hasSSTRecords?: boolean;
+        }> | null = null;
 
-    tasks.push(this.syncSSTRecordsFromDrive().catch(() => null));
+        if (this.isAppsScriptConfigured()) {
+          mainSyncPromise = this.syncFromAppsScript(undefined, options).catch((err) => ({
+            success: false,
+            records: [],
+            message: err?.message || 'Error',
+          }));
+          tasks.push(mainSyncPromise);
+        } else if (this.isAuthenticated()) {
+          tasks.push(this.syncUsersFromDrive(TARGET_DRIVE_FOLDER.id).catch(() => null));
+          tasks.push(this.fetchDeliveriesFromDrive(options).catch(() => null));
+        }
 
-    await Promise.allSettled(tasks);
-    return {
-      success: true,
-      message: 'Todos los formularios sincronizados automáticamente con Google Drive.',
+        if (this.isEmergencyDriveConfigured()) {
+          tasks.push(
+            this.syncEmergencySheetsFromDrive(undefined, undefined, options).catch(() => null)
+          );
+        }
+
+        if (canPesvSync) {
+          tasks.push(pesvDriveService.tryAutoSyncFromDrive(options).catch(() => null));
+        }
+
+        // Wait for primary tasks first; only call syncSSTRecordsFromDrive separately if getAll didn't already include sstRecords
+        await Promise.allSettled(tasks);
+        const mainRes = mainSyncPromise ? await mainSyncPromise : null;
+        if (!mainRes?.success || !mainRes.hasSSTRecords) {
+          await this.syncSSTRecordsFromDrive(options).catch(() => null);
+        }
+
+        lastAllSyncSuccessAt = Date.now();
+        return {
+          success: true,
+          message: 'Todos los formularios sincronizados automáticamente con Google Drive.',
+        };
+      } finally {
+        inFlightAllSync = null;
+      }
     };
+
+    inFlightAllSync = runAll();
+    return inFlightAllSync;
   },
 };

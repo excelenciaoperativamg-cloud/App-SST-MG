@@ -204,9 +204,9 @@ export const PESVModuleView: React.FC = () => {
     setSyncingDrive(true);
     try {
       const [pesvRes] = await Promise.all([
-        pesvDriveService.syncFromDrive(),
+        pesvDriveService.syncFromDrive(undefined, undefined, { force: true }),
         googleDriveService.isConnectedAutomatically()
-          ? googleDriveService.syncFromAppsScript().catch(() => null)
+          ? googleDriveService.syncFromAppsScript(undefined, { force: true }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (pesvRes.success) {

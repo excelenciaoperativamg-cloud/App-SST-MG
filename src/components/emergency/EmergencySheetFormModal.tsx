@@ -48,7 +48,7 @@ interface EmergencySheetFormModalProps {
   onClose: () => void;
   sheet: EmergencySheetData | null;
   rowToEdit?: EmergencySheetRow | null;
-  onSaved?: (message: string) => void;
+  onSaved?: (message: string, statusType?: 'success' | 'error') => void;
 }
 
 const compressImageDataUrl = (file: File): Promise<string> => {
@@ -669,23 +669,50 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         },
       };
 
-      const remoteRes = await googleDriveService.saveEmergencyRowToDrive(sheet.sheetName, rowPayload);
-
-      const finalRow: EmergencySheetRow = {
-        ...rowPayload,
-        rowNumber: remoteRes.row || rowPayload.rowNumber,
-        rowId: remoteRes.rowId || rowPayload.rowId,
-      };
-
-      storageService.upsertEmergencySheetRow(sheet.sheetName, finalRow, {
+      const auditUser = {
         email: user?.email || 'sst@mgconsultores.com',
         name: user?.displayName || 'Responsable SST',
-      });
+      };
+
+      // Save locally first so the table updates and modal closes immediately
+      storageService.upsertEmergencySheetRow(sheet.sheetName, rowPayload, auditUser);
+      const isDriveConfigured = googleDriveService.isEmergencyDriveConfigured();
 
       if (onSaved) {
-        onSaved(remoteRes.message);
+        onSaved(
+          isDriveConfigured
+            ? `Registro guardado en "${sheet.sheetName}". Enviando a Google Drive...`
+            : `Registro guardado localmente en "${sheet.sheetName}".`,
+          'success'
+        );
       }
       onClose();
+
+      if (isDriveConfigured) {
+        const targetSheetName = sheet.sheetName;
+        googleDriveService
+          .saveEmergencyRowToDrive(targetSheetName, rowPayload)
+          .then((remoteRes) => {
+            if (remoteRes.success) {
+              if (remoteRes.row && remoteRes.row !== rowPayload.rowNumber) {
+                storageService.upsertEmergencySheetRow(targetSheetName, {
+                  ...rowPayload,
+                  rowNumber: remoteRes.row,
+                  rowId: remoteRes.rowId || rowPayload.rowId,
+                });
+              }
+              onSaved?.(remoteRes.message, 'success');
+            } else {
+              onSaved?.(remoteRes.message, 'error');
+            }
+          })
+          .catch((err: any) => {
+            onSaved?.(
+              `Guardado localmente. Error al enviar a Drive: ${err?.message || 'Error de red'}`,
+              'error'
+            );
+          });
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Error al guardar el registro.');
     } finally {

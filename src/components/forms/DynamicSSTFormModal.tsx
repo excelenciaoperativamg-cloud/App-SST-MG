@@ -388,12 +388,31 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
 
     try {
       saveRecord(newRecord);
-      let driveResult: { success: boolean; message: string; needsConfig?: boolean } | undefined;
-      if (googleDriveService.isConnectedAutomatically()) {
-        driveResult = await googleDriveService.saveSSTRecordToDrive(newRecord);
-      }
-      onSaved(newRecord, driveResult);
+      const isDriveReady = googleDriveService.isConnectedAutomatically();
+      onSaved(
+        newRecord,
+        isDriveReady
+          ? {
+              success: true,
+              message: `Registro guardado en "${currentSub.nombre}". Enviando a Google Drive...`,
+            }
+          : undefined
+      );
       onClose();
+
+      if (isDriveReady) {
+        googleDriveService
+          .saveSSTRecordToDrive(newRecord)
+          .then((driveResult) => {
+            onSaved(newRecord, driveResult);
+          })
+          .catch((err: any) => {
+            onSaved(newRecord, {
+              success: false,
+              message: `Guardado localmente. Error al enviar a Drive: ${err?.message || 'Error de red'}`,
+            });
+          });
+      }
     } finally {
       setIsSaving(false);
     }

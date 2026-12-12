@@ -92,9 +92,9 @@ export const EPPDeliveryModuleView: React.FC = () => {
     window.addEventListener('mg-sst-data-change', handleDataChange);
     window.addEventListener('mg-sst-apps-script-updated', handleScriptUpdate);
 
-    // Auto-sync silently on mount when Apps Script URL is configured
+    // Auto-sync silently on mount only if cache is stale (skips duplicate startup sync)
     if (googleDriveService.isAppsScriptConfigured()) {
-      googleDriveService.syncFromAppsScript().then((res) => {
+      googleDriveService.syncFromAppsScript(undefined, { force: false }).then((res) => {
         if (res.success) loadDeliveries();
       }).catch(() => {});
     }
@@ -212,23 +212,42 @@ export const EPPDeliveryModuleView: React.FC = () => {
     record: EntregaEPPMGRecord,
     driveSyncResult?: { success: boolean; message: string; needsConfig?: boolean }
   ) => {
-    if (user) {
-      storageService.saveEntregaEPPRecord(record, { email: user.email, name: user.displayName });
-      setIsModalOpen(false);
-      if (driveSyncResult?.success) {
+    if (!user) return;
+    storageService.saveEntregaEPPRecord(record, { email: user.email, name: user.displayName });
+    setIsModalOpen(false);
+
+    if (driveSyncResult) {
+      if (driveSyncResult.success) {
         showNotification('success', `Registro de ${record.Nombre} guardado localmente y sincronizado en Entrega Epp´s MG (Drive).`);
-      } else if (driveSyncResult && !driveSyncResult.success) {
-        showNotification('error', driveSyncResult.message);
       } else {
-        showNotification('success', `Registro de ${record.Nombre} guardado en la hoja Entrega Epp´s MG.`);
+        showNotification('error', driveSyncResult.message);
       }
+      return;
+    }
+
+    if (googleDriveService.isConnectedAutomatically()) {
+      showNotification('success', `Registro de ${record.Nombre} guardado. Enviando a Entrega Epp´s MG (Drive)...`);
+      googleDriveService
+        .appendEntregaEPPRecord(record)
+        .then((res) => {
+          if (res.success) {
+            showNotification('success', `Registro de ${record.Nombre} guardado y sincronizado en Entrega Epp´s MG (Drive).`);
+          } else {
+            showNotification('error', res.message);
+          }
+        })
+        .catch((err: any) => {
+          showNotification('error', `Guardado localmente. Error al sincronizar con Drive: ${err?.message || 'Error de red'}`);
+        });
+    } else {
+      showNotification('success', `Registro de ${record.Nombre} guardado en la hoja Entrega Epp´s MG.`);
     }
   };
 
   const handleSyncDrive = async () => {
     setIsSyncingDrive(true);
     try {
-      const result = await googleDriveService.fetchDeliveriesFromDrive();
+      const result = await googleDriveService.fetchDeliveriesFromDrive({ force: true });
       if (result.needsConfig) {
         if (user?.role === 'admin') {
           setIsScriptModalOpen(true);

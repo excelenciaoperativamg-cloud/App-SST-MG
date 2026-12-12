@@ -13,6 +13,16 @@ const PESV_SPREADSHEET_ID_KEY = 'mg_sst_pesv_spreadsheet_id';
 const PESV_SPREADSHEET_NAME_KEY = 'mg_sst_pesv_spreadsheet_name';
 const PESV_LAST_SYNC_KEY = 'mg_sst_pesv_last_sync';
 const MAIN_APPS_SCRIPT_KEY = 'mg_sst_apps_script_url';
+const PESV_AUTO_SYNC_TTL_MS = 120_000;
+
+let inFlightPesvSync: Promise<{
+  success: boolean;
+  spreadsheetId?: string;
+  spreadsheetName?: string;
+  data?: PesvDataset;
+  message: string;
+}> | null = null;
+let lastPesvSyncSuccessAt = 0;
 
 const DEFAULT_PESV_AREAS = [
   'Alstroemerias',
@@ -198,7 +208,8 @@ export const pesvDriveService = {
 
   async syncFromDrive(
     customUrl?: string,
-    customSpreadsheetId?: string
+    customSpreadsheetId?: string,
+    options?: { force?: boolean }
   ): Promise<{
     success: boolean;
     spreadsheetId?: string;
@@ -206,6 +217,24 @@ export const pesvDriveService = {
     data?: PesvDataset;
     message: string;
   }> {
+    const isDefaultTarget = !customUrl && !customSpreadsheetId;
+    if (
+      isDefaultTarget &&
+      !options?.force &&
+      Date.now() - lastPesvSyncSuccessAt < PESV_AUTO_SYNC_TTL_MS
+    ) {
+      return {
+        success: true,
+        spreadsheetId: this.getPesvSpreadsheetId(),
+        spreadsheetName: this.getPesvSpreadsheetName(),
+        message: 'PESV sincronizado recientemente.',
+      };
+    }
+
+    if (isDefaultTarget && inFlightPesvSync) {
+      return inFlightPesvSync;
+    }
+
     const targetUrl = (customUrl ?? this.getEffectiveAppsScriptUrl()).trim();
     const targetSheetId = extractPesvSpreadsheetId(
       customSpreadsheetId ?? this.getPesvSpreadsheetId()
@@ -218,65 +247,84 @@ export const pesvDriveService = {
       };
     }
 
-    try {
-      const separator = targetUrl.includes('?') ? '&' : '?';
-      const idParam = targetSheetId ? `&spreadsheetId=${encodeURIComponent(targetSheetId)}` : '';
-      const res = await fetch(`${targetUrl}${separator}action=getPesvData${idParam}`, {
-        method: 'GET',
-        redirect: 'follow',
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const json = await res.json();
-      if (!json.success) {
-        throw new Error(json.message || 'No se pudo leer el archivo PESV en Google Drive.');
-      }
+    const runSync = async () => {
+      try {
+        const separator = targetUrl.includes('?') ? '&' : '?';
+        const idParam = targetSheetId ? `&spreadsheetId=${encodeURIComponent(targetSheetId)}` : '';
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
+        const res = await fetch(`${targetUrl}${separator}action=getPesvData${idParam}`, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeoutId));
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        if (!json.success) {
+          throw new Error(json.message || 'No se pudo leer el archivo PESV en Google Drive.');
+        }
 
-      if (!Array.isArray(json.workers) || !Array.isArray(json.vehicles)) {
+        if (!Array.isArray(json.workers) || !Array.isArray(json.vehicles)) {
+          return {
+            success: false,
+            message:
+              'El Apps Script conectado aún no incluye las hojas de PESV. Actualiza tu Script Unificado o pega la URL dedicada de PESV y agrega VITE_PESV_APPS_SCRIPT_URL y VITE_PESV_SPREADSHEET_ID en Vercel.',
+          };
+        }
+
+        if (json.spreadsheetId) {
+          localStorage.setItem(PESV_SPREADSHEET_ID_KEY, String(json.spreadsheetId));
+        }
+        if (json.spreadsheetName) {
+          localStorage.setItem(PESV_SPREADSHEET_NAME_KEY, String(json.spreadsheetName));
+        }
+        localStorage.setItem(PESV_LAST_SYNC_KEY, new Date().toISOString());
+        lastPesvSyncSuccessAt = Date.now();
+
+        const dataset: PesvDataset = {
+          workers: Array.isArray(json.workers) ? (json.workers as PesvWorker[]) : [],
+          vehicles: Array.isArray(json.vehicles) ? (json.vehicles as PesvVehicle[]) : [],
+          tickets: Array.isArray(json.tickets) ? (json.tickets as PesvTicket[]) : [],
+          docs: Array.isArray(json.docs) ? (json.docs as PesvDocument[]) : [],
+          areas: Array.isArray(json.areas) ? (json.areas as PesvArea[]) : [],
+        };
+
+        return {
+          success: true,
+          spreadsheetId: json.spreadsheetId,
+          spreadsheetName: json.spreadsheetName || this.getPesvSpreadsheetName(),
+          data: dataset,
+          message: `Sincronizado con "${json.spreadsheetName || 'PESV en Drive'}": ${dataset.workers.length} trabajadores, ${dataset.vehicles.length} vehículos, ${dataset.tickets.length} comparendos.`,
+        };
+      } catch (err: any) {
         return {
           success: false,
           message:
-            'El Apps Script conectado aún no incluye las hojas de PESV. Actualiza tu Script Unificado o pega la URL dedicada de PESV y agrega VITE_PESV_APPS_SCRIPT_URL y VITE_PESV_SPREADSHEET_ID en Vercel.',
+            err?.name === 'AbortError'
+              ? 'La sincronización de PESV superó el tiempo de espera.'
+              : `Error al sincronizar PESV con Drive: ${err?.message || 'Error de red'}`,
         };
+      } finally {
+        if (isDefaultTarget) {
+          inFlightPesvSync = null;
+        }
       }
+    };
 
-      if (json.spreadsheetId) {
-        localStorage.setItem(PESV_SPREADSHEET_ID_KEY, String(json.spreadsheetId));
-      }
-      if (json.spreadsheetName) {
-        localStorage.setItem(PESV_SPREADSHEET_NAME_KEY, String(json.spreadsheetName));
-      }
-      localStorage.setItem(PESV_LAST_SYNC_KEY, new Date().toISOString());
-
-      const dataset: PesvDataset = {
-        workers: Array.isArray(json.workers) ? (json.workers as PesvWorker[]) : [],
-        vehicles: Array.isArray(json.vehicles) ? (json.vehicles as PesvVehicle[]) : [],
-        tickets: Array.isArray(json.tickets) ? (json.tickets as PesvTicket[]) : [],
-        docs: Array.isArray(json.docs) ? (json.docs as PesvDocument[]) : [],
-        areas: Array.isArray(json.areas) ? (json.areas as PesvArea[]) : [],
-      };
-
-      return {
-        success: true,
-        spreadsheetId: json.spreadsheetId,
-        spreadsheetName: json.spreadsheetName || this.getPesvSpreadsheetName(),
-        data: dataset,
-        message: `Sincronizado con "${json.spreadsheetName || 'PESV en Drive'}": ${dataset.workers.length} trabajadores, ${dataset.vehicles.length} vehículos, ${dataset.tickets.length} comparendos.`,
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        message: `Error al sincronizar PESV con Drive: ${err?.message || 'Error de red'}`,
-      };
+    const promise = runSync();
+    if (isDefaultTarget) {
+      inFlightPesvSync = promise;
     }
+    return promise;
   },
 
   /**
    * Silent automatic sync on app launch / focus / periodic refresh.
    * Auto-discovers the PESV spreadsheet in Drive folder App_SST MG.V2 via Apps Script.
    */
-  async tryAutoSyncFromDrive(): Promise<{
+  async tryAutoSyncFromDrive(options?: { force?: boolean }): Promise<{
     success: boolean;
     spreadsheetId?: string;
     spreadsheetName?: string;
@@ -285,7 +333,7 @@ export const pesvDriveService = {
   } | null> {
     if (!this.canAutoSync()) return null;
     const prevId = this.getPesvSpreadsheetId();
-    const res = await this.syncFromDrive().catch(() => null);
+    const res = await this.syncFromDrive(undefined, undefined, options).catch(() => null);
     if (res?.success && res.spreadsheetId && res.spreadsheetId !== prevId) {
       window.dispatchEvent(new CustomEvent('mg-sst-pesv-drive-updated', { detail: res.spreadsheetId }));
     }

@@ -72,25 +72,31 @@ function MainApp() {
     return null;
   }, []);
 
-  // Automatic background sync with Google Drive across all forms (including PESV) when app is active
+  // Automatic background sync with Google Drive across all forms (deferred slightly so UI renders immediately)
   React.useEffect(() => {
     if (!isAuthenticated) return;
     let lastSyncAt = 0;
     const runAutoSync = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastSyncAt < 30000) return;
+      if (!force && now - lastSyncAt < 180000) return;
       lastSyncAt = now;
-      googleDriveService.syncAllFormsFromDrive().catch(() => {});
+      googleDriveService.syncAllFormsFromDrive({ force: false }).catch(() => {});
     };
     const onFocus = () => runAutoSync(false);
-    const onForcedSync = () => runAutoSync(true);
+    const onForcedSync = () => {
+      lastSyncAt = Date.now();
+      googleDriveService.syncAllFormsFromDrive({ force: true }).catch(() => {});
+    };
 
-    runAutoSync(true);
+    const startupTimer = setTimeout(() => {
+      runAutoSync(true);
+    }, 250);
     window.addEventListener('focus', onFocus);
     window.addEventListener('mg-sst-apps-script-updated', onForcedSync);
     window.addEventListener('mg-sst-emergency-script-updated', onForcedSync);
     window.addEventListener('mg-sst-pesv-drive-updated', onForcedSync);
     return () => {
+      clearTimeout(startupTimer);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('mg-sst-apps-script-updated', onForcedSync);
       window.removeEventListener('mg-sst-emergency-script-updated', onForcedSync);

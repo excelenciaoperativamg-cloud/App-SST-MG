@@ -700,6 +700,9 @@ const SEED_RECORDS: SSTRecord[] = [
 const SEED_ENTREGA_EPP_MG: EntregaEPPMGRecord[] = [];
 const LEGACY_SEED_EPP_IDS = new Set(['epp-rec-001', 'epp-rec-002', 'epp-rec-003', 'epp-rec-004']);
 
+let _batchDepth = 0;
+let _pendingNotify = false;
+
 export const storageService = {
   // Purge legacy demo workers, supervisors, and deliveries from browser cache
   cleanupLegacyCache() {
@@ -1939,8 +1942,25 @@ export const storageService = {
     return true;
   },
 
+  batchUpdate(fn: () => void) {
+    _batchDepth += 1;
+    try {
+      fn();
+    } finally {
+      _batchDepth -= 1;
+      if (_batchDepth === 0 && _pendingNotify) {
+        _pendingNotify = false;
+        window.dispatchEvent(new CustomEvent('mg-sst-data-change'));
+      }
+    }
+  },
+
   // Notify listeners across components
   notify() {
+    if (_batchDepth > 0) {
+      _pendingNotify = true;
+      return;
+    }
     window.dispatchEvent(new CustomEvent('mg-sst-data-change'));
   },
 };
