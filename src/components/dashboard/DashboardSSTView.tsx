@@ -3,10 +3,8 @@ import {
   BarChart3,
   Building2,
   DollarSign,
-  Flame,
   Layers,
   TrendingUp,
-  Users,
   ArrowRight,
   FileSpreadsheet,
 } from 'lucide-react';
@@ -40,7 +38,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
   onNavigateToView,
 }) => {
   const { user, activeSiteId, switchSite } = useAuth();
-  const { stats, records } = useSST();
+  const { records } = useSST();
   const sedes = storageService.getSedes();
 
   const [deliveries, setDeliveries] = useState<EntregaEPPMGRecord[]>(() =>
@@ -295,8 +293,8 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Cards Grid (Consolidated from EPP & Emergencias) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold text-slate-500 block">
@@ -330,42 +328,6 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
           </div>
           <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
             <DollarSign className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs font-semibold text-slate-500 block">
-              Plan Emergencias
-            </span>
-            <div className="text-2xl font-black text-[#0A2958] mt-1 tabular-nums">
-              {emergencySummary.totalEmergency}
-            </div>
-            <span className="text-[11px] text-slate-500">
-              {emergencySummary.connectedSheetsCount > 0
-                ? `${emergencySummary.connectedSheetsCount} hojas vinculadas`
-                : `${emergencySummary.bySubmodule.length} submódulos activos`}
-            </span>
-          </div>
-          <div className="w-11 h-11 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-orange-600 shrink-0">
-            <Flame className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs font-semibold text-slate-500 block">
-              Trabajadores Activos (Maestro)
-            </span>
-            <div className="text-2xl font-black text-[#0A2958] mt-1 tabular-nums">
-              {stats.activeWorkers}
-            </div>
-            <span className="text-[11px] text-slate-500">
-              Maestro de Personal MG
-            </span>
-          </div>
-          <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
-            <Users className="w-5 h-5" />
           </div>
         </div>
       </div>
