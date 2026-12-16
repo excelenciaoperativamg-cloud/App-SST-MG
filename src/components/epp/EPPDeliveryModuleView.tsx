@@ -209,16 +209,31 @@ export const EPPDeliveryModuleView: React.FC = () => {
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
 
   const handleSave = (
-    record: EntregaEPPMGRecord,
+    recordsOrRecord: EntregaEPPMGRecord | EntregaEPPMGRecord[],
     driveSyncResult?: { success: boolean; message: string; needsConfig?: boolean }
   ) => {
     if (!user) return;
-    storageService.saveEntregaEPPRecord(record, { email: user.email, name: user.displayName });
+    const records = Array.isArray(recordsOrRecord) ? recordsOrRecord : [recordsOrRecord];
+    if (records.length === 0) return;
+
+    const workerName = records[0].Nombre;
+    const count = records.length;
+
+    storageService.batchUpdate(() => {
+      records.forEach((record) => {
+        storageService.saveEntregaEPPRecord(record, { email: user.email, name: user.displayName });
+      });
+    });
     setIsModalOpen(false);
 
     if (driveSyncResult) {
       if (driveSyncResult.success) {
-        showNotification('success', `Registro de ${record.Nombre} guardado localmente y sincronizado en Entrega Epp´s MG (Drive).`);
+        showNotification(
+          'success',
+          count > 1
+            ? `${count} registros de ${workerName} guardados localmente y sincronizados en Entrega Epp´s MG (Drive).`
+            : `Registro de ${workerName} guardado localmente y sincronizado en Entrega Epp´s MG (Drive).`
+        );
       } else {
         showNotification('error', driveSyncResult.message);
       }
@@ -226,21 +241,58 @@ export const EPPDeliveryModuleView: React.FC = () => {
     }
 
     if (googleDriveService.isConnectedAutomatically()) {
-      showNotification('success', `Registro de ${record.Nombre} guardado. Enviando a Entrega Epp´s MG (Drive)...`);
-      googleDriveService
-        .appendEntregaEPPRecord(record)
-        .then((res) => {
-          if (res.success) {
-            showNotification('success', `Registro de ${record.Nombre} guardado y sincronizado en Entrega Epp´s MG (Drive).`);
-          } else {
-            showNotification('error', res.message);
+      showNotification(
+        'success',
+        count > 1
+          ? `${count} registros de ${workerName} guardados. Enviando a Entrega Epp´s MG (Drive)...`
+          : `Registro de ${workerName} guardado. Enviando a Entrega Epp´s MG (Drive)...`
+      );
+
+      (async () => {
+        let successCount = 0;
+        let lastErrorMessage = '';
+
+        for (const rec of records) {
+          try {
+            const res = await googleDriveService.appendEntregaEPPRecord(rec);
+            if (res.success) {
+              successCount += 1;
+            } else {
+              lastErrorMessage = res.message;
+            }
+          } catch (err: any) {
+            lastErrorMessage = err?.message || 'Error de red';
           }
-        })
-        .catch((err: any) => {
-          showNotification('error', `Guardado localmente. Error al sincronizar con Drive: ${err?.message || 'Error de red'}`);
-        });
+        }
+
+        if (successCount === count) {
+          showNotification(
+            'success',
+            count > 1
+              ? `${count} registros de ${workerName} guardados y sincronizados en Entrega Epp´s MG (Drive).`
+              : `Registro de ${workerName} guardado y sincronizado en Entrega Epp´s MG (Drive).`
+          );
+        } else if (successCount > 0) {
+          showNotification(
+            'error',
+            `${successCount} de ${count} registros sincronizados en Drive. ${lastErrorMessage}`
+          );
+        } else {
+          showNotification(
+            'error',
+            count > 1
+              ? `Guardados localmente. Error al sincronizar ${count} registros con Drive: ${lastErrorMessage}`
+              : lastErrorMessage || 'Guardado localmente. Error al sincronizar con Drive.'
+          );
+        }
+      })();
     } else {
-      showNotification('success', `Registro de ${record.Nombre} guardado en la hoja Entrega Epp´s MG.`);
+      showNotification(
+        'success',
+        count > 1
+          ? `${count} registros de ${workerName} guardados en la hoja Entrega Epp´s MG.`
+          : `Registro de ${workerName} guardado en la hoja Entrega Epp´s MG.`
+      );
     }
   };
 

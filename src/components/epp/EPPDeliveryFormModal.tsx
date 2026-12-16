@@ -37,10 +37,20 @@ interface EPPDeliveryFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (
-    record: EntregaEPPMGRecord,
+    records: EntregaEPPMGRecord | EntregaEPPMGRecord[],
     driveSyncResult?: { success: boolean; message: string; needsConfig?: boolean }
   ) => void;
   editingDelivery?: EntregaEPPMGRecord | null;
+}
+
+interface EPPItemDraft {
+  uid: string;
+  codigoEpp: string;
+  eppSearch: string;
+  epp: string;
+  tipoEntrega: string;
+  costo: number;
+  cantidad: number;
 }
 
 const compressImageFile = (file: File, maxSide = 960, quality = 0.72): Promise<string> =>
@@ -198,16 +208,19 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
   // 10. Supervisor (Lista de supervisores del maestro, sin valor preseleccionado al abrir)
   const [supervisor, setSupervisor] = useState('');
   const [isSupervisorOpen, setIsSupervisorOpen] = useState(false);
-  // 11. Código Epp (Solo el código, con buscador)
-  const [codigoEpp, setCodigoEpp] = useState('');
-  const [eppSearch, setEppSearch] = useState('');
-  const [isEppOpen, setIsEppOpen] = useState(false);
-  // 12. Epp (Nombre del Epp traído automáticamente de la hoja Epp´s)
-  const [epp, setEpp] = useState('');
-  // 13. Tipo_Entrega (Opciones de la hoja Tipo_Entrega)
-  const [tipoEntrega, setTipoEntrega] = useState(tiposEntregaCatalog[0] || CATALOGO_TIPO_ENTREGA[0] || 'REPOSICIÓN');
-  // 14. Costo (Costo oficial de la hoja Epp´s)
-  const [costo, setCosto] = useState<number>(0);
+  // 11-14. Lista de Elementos EPP (soporta 1 o múltiples EPPs en una sola entrega)
+  const createEmptyEppDraft = (defaultTipo?: string): EPPItemDraft => ({
+    uid: `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    codigoEpp: '',
+    eppSearch: '',
+    epp: '',
+    tipoEntrega: defaultTipo || tiposEntregaCatalog[0] || CATALOGO_TIPO_ENTREGA[0] || 'REPOSICIÓN',
+    costo: 0,
+    cantidad: 1,
+  });
+
+  const [eppItems, setEppItems] = useState<EPPItemDraft[]>([createEmptyEppDraft()]);
+  const [openEppUid, setOpenEppUid] = useState<string | null>(null);
   // 15. Estado
   const [estado, setEstado] = useState<'Entregado y Firmado' | 'Pendiente de Firma' | 'Borrador'>('Entregado y Firmado');
   // 16. Foto_Entrega
@@ -233,11 +246,13 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       ) {
         setIsSupervisorOpen(false);
       }
+      const targetEl = event.target as HTMLElement | null;
       if (
         eppContainerRef.current &&
-        !eppContainerRef.current.contains(event.target as Node)
+        !eppContainerRef.current.contains(targetEl) &&
+        !targetEl?.closest('[data-epp-picker]')
       ) {
-        setIsEppOpen(false);
+        setOpenEppUid(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -250,15 +265,29 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
     return supervisoresMaestro.filter((sup) => normalizeSearch(sup).includes(q));
   }, [supervisoresMaestro, supervisor]);
 
-  const filteredEpps = useMemo(() => {
-    const q = normalizeSearch(eppSearch);
+  const getFilteredEppsForQuery = (query: string) => {
+    const q = normalizeSearch(query);
     if (!q) return eppCatalog;
     return eppCatalog.filter(
       (item) =>
         normalizeSearch(item.codigoEpp).includes(q) ||
         normalizeSearch(item.epp).includes(q)
     );
-  }, [eppCatalog, eppSearch]);
+  };
+
+  const totalUnitsCount = useMemo(
+    () => eppItems.reduce((sum, item) => sum + (Math.max(1, Number(item.cantidad) || 1)), 0),
+    [eppItems]
+  );
+
+  const totalDeliveryCost = useMemo(
+    () =>
+      eppItems.reduce(
+        (sum, item) => sum + (Number(item.costo) || 0) * Math.max(1, Number(item.cantidad) || 1),
+        0
+      ),
+    [eppItems]
+  );
 
   // Update Año and Mes internally whenever Fecha changes
   const handleFechaChange = (newFecha: string) => {
@@ -330,23 +359,47 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
     }
   };
 
-  // When Código Epp is changed: automatically update Epp name and Costo from sheet Epp´s!
-  const handleEppCodeChange = (selectedCodigo: string) => {
+  // When Código Epp is changed for a specific row: automatically update Epp name and Costo from sheet Epp´s!
+  const handleEppCodeChange = (uid: string, selectedCodigo: string) => {
     const cleanCode = selectedCodigo.split(' - ')[0].trim();
-    setCodigoEpp(cleanCode);
-    setEppSearch(cleanCode);
     const item =
       eppCatalog.find((c) => c.codigoEpp.toUpperCase() === cleanCode.toUpperCase()) ||
       CATALOGO_EPPS.find((c) => c.codigoEpp.toUpperCase() === cleanCode.toUpperCase());
-    if (item) {
-      setCodigoEpp(item.codigoEpp);
-      setEppSearch(item.codigoEpp);
-      setEpp(item.epp);
-      setCosto(item.costo); // Costo automático de la hoja Epp´s
-    } else {
-      setEpp('');
-      setCosto(0);
-    }
+
+    setEppItems((prev) =>
+      prev.map((row) => {
+        if (row.uid !== uid) return row;
+        if (item) {
+          return {
+            ...row,
+            codigoEpp: item.codigoEpp,
+            eppSearch: item.codigoEpp,
+            epp: item.epp,
+            costo: item.costo,
+          };
+        }
+        return {
+          ...row,
+          codigoEpp: cleanCode,
+          eppSearch: cleanCode,
+          epp: '',
+          costo: 0,
+        };
+      })
+    );
+  };
+
+  const handleAddEppItem = () => {
+    const lastTipo = eppItems[eppItems.length - 1]?.tipoEntrega;
+    const nextItem = createEmptyEppDraft(lastTipo);
+    setEppItems((prev) => [...prev, nextItem]);
+    setOpenEppUid(nextItem.uid);
+    setError(null);
+  };
+
+  const handleRemoveEppItem = (uid: string) => {
+    setEppItems((prev) => (prev.length > 1 ? prev.filter((item) => item.uid !== uid) : prev));
+    if (openEppUid === uid) setOpenEppUid(null);
   };
 
   // Initialize or reset form
@@ -363,11 +416,17 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       setArea(editingDelivery.Area || CATALOGO_AREAS[0]);
       setSupervisor(editingDelivery.Supervisor || '');
       const existingCode = (editingDelivery.Código_Epp || '').split(' - ')[0].trim();
-      setCodigoEpp(existingCode);
-      setEppSearch(existingCode);
-      setEpp(editingDelivery.Epp || '');
-      setCosto(Number(editingDelivery.Costo) || 0);
-      setTipoEntrega(editingDelivery.Tipo_Entrega || CATALOGO_TIPO_ENTREGA[0]);
+      setEppItems([
+        {
+          uid: `edit-${editingDelivery.id || editingDelivery.Id_Epp}`,
+          codigoEpp: existingCode,
+          eppSearch: existingCode,
+          epp: editingDelivery.Epp || '',
+          tipoEntrega: editingDelivery.Tipo_Entrega || CATALOGO_TIPO_ENTREGA[0],
+          costo: Number(editingDelivery.Costo) || 0,
+          cantidad: 1,
+        },
+      ]);
       setEstado(
         (editingDelivery.Estado === 'Pendiente de Firma' || editingDelivery.Estado === 'Borrador')
           ? editingDelivery.Estado
@@ -384,7 +443,7 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       );
       setMatchedWorker(found || null);
     } else {
-      // New delivery auto generation: format matching Drive sheet (e.g. 15gh86 or EPP-consecutive)
+      // New delivery auto generation: format matching Drive sheet (e.g. 15gh86)
       const randomPrefix = Math.floor(10 + Math.random() * 90);
       const randomChars = 'gh';
       const randomSuffix = Math.floor(100 + Math.random() * 900);
@@ -401,12 +460,8 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       setLabor(CATALOGO_LABORES[0] || 'MIPE');
       setArea(CATALOGO_AREAS[0] || 'MIPE');
       setSupervisor('');
-      setCodigoEpp('');
-      setEppSearch('');
-      setEpp('');
-      setCosto(0);
+      setEppItems([createEmptyEppDraft()]);
 
-      setTipoEntrega(CATALOGO_TIPO_ENTREGA[0] || 'REPOSICIÓN');
       setEstado('Entregado y Firmado');
       setFotoEntrega('');
       setFirmaTrabajador('');
@@ -416,7 +471,7 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       setMatchedWorker(null);
     }
     setIsSupervisorOpen(false);
-    setIsEppOpen(false);
+    setOpenEppUid(null);
     setError(null);
   }, [editingDelivery, isOpen]);
 
@@ -492,19 +547,29 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       return;
     }
 
-    if (!codigoEpp.trim() || !epp.trim()) {
-      showValidationError('Por favor busque y seleccione un código EPP válido de la hoja Epp´s (11. Código Epp).');
+    if (eppItems.length === 0) {
+      showValidationError('Por favor agregue al menos un elemento EPP para entregar.');
       return;
     }
 
-    if (costo === null || costo === undefined || isNaN(Number(costo))) {
-      showValidationError('El costo del EPP es obligatorio (14. Costo).');
-      return;
-    }
-
-    if (!tipoEntrega.trim()) {
-      showValidationError('Por favor seleccione el tipo de entrega (13. Tipo_Entrega).');
-      return;
+    for (let idx = 0; idx < eppItems.length; idx++) {
+      const item = eppItems[idx];
+      if (!item.codigoEpp.trim() || !item.epp.trim()) {
+        showValidationError(
+          `En el EPP #${idx + 1}, busque y seleccione un código EPP válido de la hoja Epp´s (11. Código Epp).`
+        );
+        return;
+      }
+      if (item.costo === null || item.costo === undefined || isNaN(Number(item.costo))) {
+        showValidationError(`El costo del EPP #${idx + 1} es obligatorio (14. Costo).`);
+        return;
+      }
+      if (!item.tipoEntrega.trim()) {
+        showValidationError(
+          `Por favor seleccione el tipo de entrega para el EPP #${idx + 1} (13. Tipo_Entrega).`
+        );
+        return;
+      }
     }
 
     if (!fotoEntrega.trim()) {
@@ -527,37 +592,84 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       return;
     }
 
-    const cleanCodigoEpp = codigoEpp.split(' - ')[0].trim();
-    const cleanEpp = epp.trim();
+    const nowIso = new Date().toISOString();
+    const baseTimestamp = Date.now();
+    const baseIdEpp = idEpp.trim() || `EPP-${baseTimestamp}`;
 
-    const record: EntregaEPPMGRecord = {
-      id: editingDelivery?.id || `epp-${Date.now()}`,
-      Id_Epp: idEpp.trim() || `EPP-${Date.now()}`,
-      Fecha: fecha,
-      Año: anio, // Guardado en el registro y en Drive, sin mostrar en el formulario
-      Mes: mes, // Guardado en el registro y en Drive, sin mostrar en el formulario
-      Sede: effectiveSede,
-      Cédula: cedula.trim(),
-      Nombre: nombre.trim(),
-      Labor: labor.trim(),
-      Area: area.trim(),
-      Supervisor: supervisor.trim(),
-      Código_Epp: cleanCodigoEpp, // Solo el Código Epp sin el nombre
-      Epp: cleanEpp, // La descripción Epp
-      Tipo_Entrega: tipoEntrega.trim(),
-      Costo: Number(costo) || 0,
-      Estado: estado,
-      Foto_Entrega: fotoEntrega,
-      Firma_Trabajador: firmaTrabajador,
-      Responsable_SST: responsableSST.trim(),
-      Firma_SST: firmaSST,
-      observaciones: observaciones.trim(),
-      createdAt: editingDelivery?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      createdBy: editingDelivery?.createdBy || user?.email || 'sst@mgconsultores.com',
-    };
+    if (editingDelivery) {
+      const item = eppItems[0];
+      const record: EntregaEPPMGRecord = {
+        id: editingDelivery.id || `epp-${baseTimestamp}`,
+        Id_Epp: baseIdEpp,
+        Fecha: fecha,
+        Año: anio,
+        Mes: mes,
+        Sede: effectiveSede,
+        Cédula: cedula.trim(),
+        Nombre: nombre.trim(),
+        Labor: labor.trim(),
+        Area: area.trim(),
+        Supervisor: supervisor.trim(),
+        Código_Epp: item.codigoEpp.split(' - ')[0].trim(),
+        Epp: item.epp.trim(),
+        Tipo_Entrega: item.tipoEntrega.trim(),
+        Costo: Number(item.costo) || 0,
+        Estado: estado,
+        Foto_Entrega: fotoEntrega,
+        Firma_Trabajador: firmaTrabajador,
+        Responsable_SST: responsableSST.trim(),
+        Firma_SST: firmaSST,
+        observaciones: observaciones.trim(),
+        createdAt: editingDelivery.createdAt || nowIso,
+        updatedAt: nowIso,
+        createdBy: editingDelivery.createdBy || user?.email || 'sst@mgconsultores.com',
+      };
+      onSave(record);
+      return;
+    }
 
-    onSave(record);
+    // Expand multiple EPP items (and quantities > 1) into official 19-column records
+    const expandedRecords: EntregaEPPMGRecord[] = [];
+    let unitSeq = 0;
+
+    eppItems.forEach((item) => {
+      const qty = Math.max(1, Math.min(20, Number(item.cantidad) || 1));
+      const cleanCodigoEpp = item.codigoEpp.split(' - ')[0].trim();
+      const cleanEpp = item.epp.trim();
+
+      for (let q = 0; q < qty; q++) {
+        unitSeq += 1;
+        const suffix = totalUnitsCount > 1 ? `-${unitSeq}` : '';
+        expandedRecords.push({
+          id: `epp-${baseTimestamp}-${unitSeq}`,
+          Id_Epp: `${baseIdEpp}${suffix}`,
+          Fecha: fecha,
+          Año: anio,
+          Mes: mes,
+          Sede: effectiveSede,
+          Cédula: cedula.trim(),
+          Nombre: nombre.trim(),
+          Labor: labor.trim(),
+          Area: area.trim(),
+          Supervisor: supervisor.trim(),
+          Código_Epp: cleanCodigoEpp,
+          Epp: cleanEpp,
+          Tipo_Entrega: item.tipoEntrega.trim(),
+          Costo: Number(item.costo) || 0,
+          Estado: estado,
+          Foto_Entrega: fotoEntrega,
+          Firma_Trabajador: firmaTrabajador,
+          Responsable_SST: responsableSST.trim(),
+          Firma_SST: firmaSST,
+          observaciones: observaciones.trim(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdBy: user?.email || 'sst@mgconsultores.com',
+        });
+      }
+    });
+
+    onSave(expandedRecords.length === 1 ? expandedRecords[0] : expandedRecords);
   };
 
   if (!isOpen) return null;
@@ -871,179 +983,295 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
             </div>
           </div>
 
-          {/* Bloque 3: Elemento EPP, Costo y Tipo de Entrega */}
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+          {/* Bloque 3: Elementos EPP, Costo y Tipo de Entrega (Soporta 1 o más EPPs) */}
+          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3" ref={eppContainerRef}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
               <h3 className="font-bold text-[#0A2958] uppercase tracking-wide flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#E60000]" />
-                3. Elemento EPP, Costo y Tipo de Entrega
+                3. Elementos EPP a Entregar, Costo y Tipo de Entrega
               </h3>
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                Tarifas Oficiales Hoja Epp´s
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-3">
-              {/* 11. Código Epp (Cuadro con buscador por código o descripción) */}
-              <div className="md:col-span-4 relative" ref={eppContainerRef}>
-                <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>11. Código Epp *</span>
-                  <span className="text-[9px] text-blue-700 font-bold">Buscar Código o EPP</span>
-                </label>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={eppSearch}
-                    onFocus={() => setIsEppOpen(true)}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setEppSearch(val);
-                      setIsEppOpen(true);
-                      const exactMatch =
-                        eppCatalog.find(
-                          (c) => c.codigoEpp.toUpperCase() === val.trim().toUpperCase()
-                        ) ||
-                        CATALOGO_EPPS.find(
-                          (c) => c.codigoEpp.toUpperCase() === val.trim().toUpperCase()
-                        );
-                      if (exactMatch) {
-                        setCodigoEpp(exactMatch.codigoEpp);
-                        setEpp(exactMatch.epp);
-                        setCosto(exactMatch.costo);
-                      } else {
-                        setCodigoEpp('');
-                        setEpp('');
-                        setCosto(0);
-                      }
-                    }}
-                    placeholder="Buscar código o nombre de EPP..."
-                    className="w-full pl-9 pr-14 py-2 bg-white border border-slate-300 rounded-lg text-[#0A2958] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-                    autoComplete="off"
-                    required
-                  />
-                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                    {eppSearch && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEppSearch('');
-                          setCodigoEpp('');
-                          setEpp('');
-                          setCosto(0);
-                          setIsEppOpen(true);
-                        }}
-                        className="p-1 text-slate-400 hover:text-slate-600 rounded"
-                        title="Limpiar código EPP"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setIsEppOpen((prev) => !prev)}
-                      className="p-1 text-slate-400 hover:text-[#0A2958] rounded"
-                      title="Mostrar catálogo de EPP"
-                    >
-                      <ChevronDown className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {isEppOpen && (
-                  <div className="absolute left-0 right-0 md:w-[440px] z-30 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl max-h-60 overflow-y-auto divide-y divide-slate-100">
-                    {filteredEpps.length === 0 ? (
-                      <div className="px-3 py-2.5 text-xs text-slate-500">
-                        No hay EPP que coincidan con "{eppSearch}".
-                      </div>
-                    ) : (
-                      filteredEpps.map((cat) => (
-                        <button
-                          key={cat.codigoEpp}
-                          type="button"
-                          onClick={() => {
-                            handleEppCodeChange(cat.codigoEpp);
-                            setIsEppOpen(false);
-                            setError(null);
-                          }}
-                          className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-blue-50 transition-colors ${
-                            codigoEpp === cat.codigoEpp ? 'bg-blue-50/80' : ''
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <span className="inline-block font-mono font-bold text-[#0A2958] bg-slate-100 px-1.5 py-0.5 rounded mr-2">
-                              {cat.codigoEpp}
-                            </span>
-                            <span className="font-semibold text-slate-700 break-words">
-                              {cat.epp}
-                            </span>
-                          </div>
-                          <span className="font-mono font-bold text-emerald-700 shrink-0">
-                            {formatCOP(cat.costo)}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+                  Tarifas Oficiales Hoja Epp´s
+                </span>
+                {!editingDelivery && (
+                  <button
+                    type="button"
+                    onClick={handleAddEppItem}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#0A2958] hover:bg-[#123970] px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <span>+ Agregar otro EPP</span>
+                  </button>
                 )}
               </div>
-
-              {/* 12. Epp (Nombre traído de la hoja Epp´s) */}
-              <div className="md:col-span-5">
-                <label className="block font-bold text-slate-700 mb-1">
-                  <span>12. Descripción Epp *</span>
-                </label>
-                <input
-                  type="text"
-                  value={epp}
-                  readOnly
-                  required
-                  className="w-full px-2.5 py-2 bg-slate-100 border border-slate-300 rounded-lg text-slate-800 font-semibold cursor-not-allowed"
-                />
-              </div>
-
-              {/* 14. Costo (Tomado de la hoja Epp´s) */}
-              <div className="md:col-span-3">
-                <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>14. Costo (COP) *</span>
-                  <span className="text-[9px] text-emerald-700 font-bold">Hoja Epp´s</span>
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
-                    <DollarSign className="w-4 h-4 text-emerald-600" />
-                  </div>
-                  <input
-                    type="number"
-                    value={costo}
-                    readOnly
-                    className="w-full pl-8 pr-3 py-2 font-mono font-bold text-[#0A2958] bg-emerald-50/60 border border-emerald-300 rounded-lg cursor-not-allowed"
-                    required
-                  />
-                </div>
-                <p className="text-[10px] text-slate-500 mt-0.5">
-                  Tarifa: <span className="font-bold text-emerald-700">{formatCOP(costo)}</span>
-                </p>
-              </div>
-
-              {/* 13. Tipo_Entrega (Opciones de la hoja Tipo_Entrega) */}
-              <div className="md:col-span-12">
-                <label className="block font-bold text-slate-700 mb-1">
-                  <span>13. Tipo_Entrega *</span>
-                </label>
-                <select
-                  value={tipoEntrega}
-                  onChange={(e) => setTipoEntrega(e.target.value)}
-                  className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-                  required
-                >
-                  {tiposEntregaCatalog.map((tipo) => (
-                    <option key={tipo} value={tipo}>
-                      {tipo}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
+
+            <div className="space-y-3">
+              {eppItems.map((item, idx) => {
+                const filteredEpps = getFilteredEppsForQuery(item.eppSearch);
+                const isThisOpen = openEppUid === item.uid;
+                const rowSubtotal = (Number(item.costo) || 0) * Math.max(1, Number(item.cantidad) || 1);
+
+                return (
+                  <div
+                    key={item.uid}
+                    data-epp-picker
+                    className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                      <span className="text-[11px] font-black text-[#0A2958]">
+                        EPP #{idx + 1}
+                        {item.epp ? ` — ${item.epp}` : ''}
+                      </span>
+                      {!editingDelivery && eppItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveEppItem(item.uid)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:bg-red-50 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                          title="Quitar este EPP"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Quitar</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-3">
+                      {/* 11. Código Epp */}
+                      <div className="md:col-span-4 relative">
+                        <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                          <span>11. Código Epp *</span>
+                          <span className="text-[9px] text-blue-700 font-bold">Buscar Código o EPP</span>
+                        </label>
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={item.eppSearch}
+                            onFocus={() => setOpenEppUid(item.uid)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setOpenEppUid(item.uid);
+                              const exactMatch =
+                                eppCatalog.find(
+                                  (c) => c.codigoEpp.toUpperCase() === val.trim().toUpperCase()
+                                ) ||
+                                CATALOGO_EPPS.find(
+                                  (c) => c.codigoEpp.toUpperCase() === val.trim().toUpperCase()
+                                );
+                              setEppItems((prev) =>
+                                prev.map((row) => {
+                                  if (row.uid !== item.uid) return row;
+                                  if (exactMatch) {
+                                    return {
+                                      ...row,
+                                      eppSearch: val,
+                                      codigoEpp: exactMatch.codigoEpp,
+                                      epp: exactMatch.epp,
+                                      costo: exactMatch.costo,
+                                    };
+                                  }
+                                  return {
+                                    ...row,
+                                    eppSearch: val,
+                                    codigoEpp: '',
+                                    epp: '',
+                                    costo: 0,
+                                  };
+                                })
+                              );
+                            }}
+                            placeholder="Buscar código o nombre de EPP..."
+                            className="w-full pl-9 pr-14 py-2 bg-white border border-slate-300 rounded-lg text-[#0A2958] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                            autoComplete="off"
+                            required
+                          />
+                          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                            {item.eppSearch && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEppItems((prev) =>
+                                    prev.map((row) =>
+                                      row.uid === item.uid
+                                        ? { ...row, eppSearch: '', codigoEpp: '', epp: '', costo: 0 }
+                                        : row
+                                    )
+                                  );
+                                  setOpenEppUid(item.uid);
+                                }}
+                                className="p-1 text-slate-400 hover:text-slate-600 rounded"
+                                title="Limpiar código EPP"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenEppUid((prev) => (prev === item.uid ? null : item.uid))
+                              }
+                              className="p-1 text-slate-400 hover:text-[#0A2958] rounded"
+                              title="Mostrar catálogo de EPP"
+                            >
+                              <ChevronDown className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isThisOpen && (
+                          <div className="absolute left-0 right-0 md:w-[440px] z-30 mt-1 bg-white border border-slate-300 rounded-xl shadow-xl max-h-60 overflow-y-auto divide-y divide-slate-100">
+                            {filteredEpps.length === 0 ? (
+                              <div className="px-3 py-2.5 text-xs text-slate-500">
+                                No hay EPP que coincidan con "{item.eppSearch}".
+                              </div>
+                            ) : (
+                              filteredEpps.map((cat) => (
+                                <button
+                                  key={cat.codigoEpp}
+                                  type="button"
+                                  onClick={() => {
+                                    handleEppCodeChange(item.uid, cat.codigoEpp);
+                                    setOpenEppUid(null);
+                                    setError(null);
+                                  }}
+                                  className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-blue-50 transition-colors ${
+                                    item.codigoEpp === cat.codigoEpp ? 'bg-blue-50/80' : ''
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="inline-block font-mono font-bold text-[#0A2958] bg-slate-100 px-1.5 py-0.5 rounded mr-2">
+                                      {cat.codigoEpp}
+                                    </span>
+                                    <span className="font-semibold text-slate-700 break-words">
+                                      {cat.epp}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono font-bold text-emerald-700 shrink-0">
+                                    {formatCOP(cat.costo)}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 12. Epp */}
+                      <div className="md:col-span-5">
+                        <label className="block font-bold text-slate-700 mb-1">
+                          <span>12. Descripción Epp *</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={item.epp}
+                          readOnly
+                          required
+                          className="w-full px-2.5 py-2 bg-slate-100 border border-slate-300 rounded-lg text-slate-800 font-semibold cursor-not-allowed"
+                        />
+                      </div>
+
+                      {/* 14. Costo Unitario */}
+                      <div className="md:col-span-3">
+                        <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                          <span>14. Costo Unit. *</span>
+                          <span className="text-[9px] text-emerald-700 font-bold">Hoja Epp´s</span>
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
+                            <DollarSign className="w-4 h-4 text-emerald-600" />
+                          </div>
+                          <input
+                            type="number"
+                            value={item.costo}
+                            readOnly
+                            className="w-full pl-8 pr-3 py-2 font-mono font-bold text-[#0A2958] bg-emerald-50/60 border border-emerald-300 rounded-lg cursor-not-allowed"
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      {/* 13. Tipo_Entrega */}
+                      <div className={editingDelivery ? 'md:col-span-12' : 'md:col-span-8'}>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          <span>13. Tipo_Entrega *</span>
+                        </label>
+                        <select
+                          value={item.tipoEntrega}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEppItems((prev) =>
+                              prev.map((row) =>
+                                row.uid === item.uid ? { ...row, tipoEntrega: val } : row
+                              )
+                            );
+                          }}
+                          className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                          required
+                        >
+                          {tiposEntregaCatalog.map((tipo) => (
+                            <option key={tipo} value={tipo}>
+                              {tipo}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Cantidad (solo al crear entrega nueva) */}
+                      {!editingDelivery && (
+                        <div className="md:col-span-4">
+                          <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                            <span>Cantidad</span>
+                            <span className="text-[10px] text-emerald-700 font-bold">
+                              Subtotal: {formatCOP(rowSubtotal)}
+                            </span>
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={item.cantidad}
+                            onChange={(e) => {
+                              const val = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1));
+                              setEppItems((prev) =>
+                                prev.map((row) =>
+                                  row.uid === item.uid ? { ...row, cantidad: val } : row
+                                )
+                              );
+                            }}
+                            className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-[#0A2958] font-bold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {!editingDelivery && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleAddEppItem}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#0A2958] bg-white hover:bg-blue-50 px-3.5 py-2 text-xs font-bold text-[#0A2958] transition-colors cursor-pointer"
+                >
+                  <span>+ Agregar otro EPP a esta entrega</span>
+                </button>
+                <div className="flex items-center gap-3 text-xs bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                  <span className="text-slate-600">
+                    Unidades totales: <strong className="text-[#0A2958]">{totalUnitsCount}</strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-slate-600">
+                    Costo total:{' '}
+                    <strong className="font-mono text-emerald-700">
+                      {formatCOP(totalDeliveryCost)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Bloque 4: Foto de Entrega (Campo 16) */}
@@ -1202,7 +1430,11 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
               className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-[#E60000] to-[#b30000] hover:from-[#c40000] hover:to-[#990000] text-white rounded-xl font-bold shadow-md hover:shadow-lg transition-all cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4 text-white" />
-              <span>Guardar registro</span>
+              <span>
+                {!editingDelivery && totalUnitsCount > 1
+                  ? `Guardar ${totalUnitsCount} registros`
+                  : 'Guardar registro'}
+              </span>
             </button>
           </div>
         </form>
