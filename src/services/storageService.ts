@@ -61,7 +61,15 @@ const KEYS = {
   BRIGADA_HOJAS_VIDA: 'mg_sst_brigada_hojas_vida_v1',
   BRIGADA_CONCEPTOS: 'mg_sst_brigada_conceptos_v1',
   SST_RESPONSABLES: 'mg_sst_responsables_sst_v1',
+  PLANES_ACCION: 'mg_sst_planes_accion_v1',
 };
+
+const DEFAULT_PLANES_ACCION: string[] = [
+  'Limpieza',
+  'Mantenimiento',
+  'Cambio',
+  'No Aplica',
+];
 
 // Initial sample seed workers from sheet Maestro of App_SST MG
 const SEED_WORKERS: PersonnelWorker[] = [
@@ -1926,6 +1934,97 @@ export const storageService = {
 
     this.notify();
     return true;
+  },
+
+  // ---------------- PLANES DE ACCIÓN (AGREGAR / ELIMINAR OPCIONES) ----------------
+  getPlanesAccion(): string[] {
+    try {
+      const stored = localStorage.getItem(KEYS.PLANES_ACCION);
+      if (stored === null) {
+        this.safeSetItem(KEYS.PLANES_ACCION, JSON.stringify(DEFAULT_PLANES_ACCION));
+        return [...DEFAULT_PLANES_ACCION];
+      }
+      const parsed = JSON.parse(stored);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : [];
+    } catch {
+      return [...DEFAULT_PLANES_ACCION];
+    }
+  },
+
+  addPlanAccion(
+    option: string,
+    auditUser?: { email: string; name: string }
+  ): { added: boolean; options: string[]; item?: string; error?: string } {
+    const clean = String(option || '').trim().replace(/\s+/g, ' ');
+    const current = this.getPlanesAccion();
+    if (!clean) {
+      return { added: false, options: current, error: 'Ingresa el nombre del plan de acción.' };
+    }
+    const norm = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const duplicate = current.find((item) => norm(item) === norm(clean));
+    if (duplicate) {
+      return {
+        added: false,
+        options: current,
+        error: `La opción "${duplicate}" ya existe en Planes de Acción.`,
+      };
+    }
+
+    const updated = [...current, clean];
+    this.safeSetItem(KEYS.PLANES_ACCION, JSON.stringify(updated));
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'CREAR',
+        'Planes de Acción',
+        clean,
+        `Agregada opción "${clean}" a Planes de Acción`
+      );
+    }
+
+    this.notify();
+    return { added: true, options: updated, item: clean };
+  },
+
+  deletePlanAccion(
+    option: string,
+    auditUser?: { email: string; name: string }
+  ): string[] {
+    const current = this.getPlanesAccion();
+    const norm = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const targetNorm = norm(option);
+    const updated = current.filter((item) => norm(item) !== targetNorm);
+    if (updated.length === current.length) return current;
+
+    this.safeSetItem(KEYS.PLANES_ACCION, JSON.stringify(updated));
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'EDITAR',
+        'Planes de Acción',
+        option,
+        `Eliminada opción "${option}" de Planes de Acción`
+      );
+    }
+
+    this.notify();
+    return updated;
   },
 
   // ---------------- INSPECCIÓN EMERGENCIAS (DRIVE SHEETS DINÁMICOS) ----------------

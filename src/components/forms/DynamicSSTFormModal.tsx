@@ -10,6 +10,9 @@ import {
   CheckCircle,
   Loader2,
   Calendar,
+  Plus,
+  ListPlus,
+  AlertCircle,
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
@@ -51,7 +54,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   initialSubMenuId,
   onSaved,
 }) => {
-  const { workers, supervisores, saveRecord } = useSST();
+  const { saveRecord } = useSST();
   const { user, activeSiteId } = useAuth();
 
   const defaultModule = SST_MODULES.find((m) => m.id === initialMenuId) || SST_MODULES[0];
@@ -62,14 +65,16 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const [subMenuId, setSubMenuId] = useState<string>(defaultSub.id);
   const [sedeId, setSedeId] = useState<string>(activeSiteId !== 'TODAS' ? activeSiteId : 'MG-MG');
   const [area, setArea] = useState<string>('Operaciones');
-  const [supervisor, setSupervisor] = useState<string>('');
   const [fecha, setFecha] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [cedulaTrabajador, setCedulaTrabajador] = useState<string>('');
-  const [nombreTrabajador, setNombreTrabajador] = useState<string>('');
-  const [puestoTrabajador, setPuestoTrabajador] = useState<string>('');
   const [estado, setEstado] = useState<SSTRecordStatus>('EN_PROCESO');
   const [observaciones, setObservaciones] = useState<string>('');
   const [hallazgos, setHallazgos] = useState<string>('');
+  const [planesAccionOptions, setPlanesAccionOptions] = useState<string[]>(() =>
+    storageService.getPlanesAccion()
+  );
+  const [isManagingPlanesAccion, setIsManagingPlanesAccion] = useState(false);
+  const [newPlanAccion, setNewPlanAccion] = useState('');
+  const [planAccionError, setPlanAccionError] = useState<string | null>(null);
   const [accionesPropuestas, setAccionesPropuestas] = useState<string>('');
   const [evidencias, setEvidencias] = useState<EvidenciaArchivo[]>([]);
   const [evaluacionChecklist, setEvaluacionChecklist] = useState<
@@ -94,7 +99,10 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    const refreshResp = () => setAllResponsablesSST(loadFallbackResponsables());
+    const refreshResp = () => {
+      setAllResponsablesSST(loadFallbackResponsables());
+      setPlanesAccionOptions(storageService.getPlanesAccion());
+    };
     refreshResp();
     window.addEventListener('mg-sst-data-change', refreshResp);
     return () => window.removeEventListener('mg-sst-data-change', refreshResp);
@@ -159,11 +167,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       setSubMenuId(recordToEdit.subMenuId);
       setSedeId(lockedSiteId || recordToEdit.sedeId);
       setArea(recordToEdit.area);
-      setSupervisor(recordToEdit.supervisor || '');
       setFecha(recordToEdit.fecha);
-      setCedulaTrabajador(recordToEdit.cedulaTrabajador || '');
-      setNombreTrabajador(recordToEdit.nombreTrabajador || '');
-      setPuestoTrabajador(recordToEdit.puestoTrabajador || '');
       setEstado(recordToEdit.estado);
       setObservaciones(recordToEdit.observaciones || '');
       setHallazgos(recordToEdit.hallazgos || '');
@@ -191,11 +195,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       setSubMenuId(s.id);
       setSedeId(initSede);
       setArea('Operaciones');
-      setSupervisor('');
       setFecha(new Date().toISOString().split('T')[0]);
-      setCedulaTrabajador('');
-      setNombreTrabajador('');
-      setPuestoTrabajador('');
       setEstado('EN_PROCESO');
       setObservaciones('');
       setHallazgos('');
@@ -214,6 +214,9 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
         setResponsableInspeccion(user?.displayName || 'Responsable SST');
       }
     }
+    setIsManagingPlanesAccion(false);
+    setNewPlanAccion('');
+    setPlanAccionError(null);
     setErrorMsg(null);
   }, [recordToEdit, initialMenuId, initialSubMenuId, activeSiteId, lockedSiteId, scopedSiteId, isOpen, user]);
 
@@ -221,46 +224,35 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const currentSub =
     currentModule.submenus.find((s) => s.id === subMenuId) || currentModule.submenus[0];
 
-  useEffect(() => {
-    const matchingSup = supervisores.find(
-      (s) => s.sedeId === sedeId && s.area.toLowerCase() === area.toLowerCase()
-    );
-    if (matchingSup) {
-      setSupervisor(matchingSup.supervisor);
-    }
-  }, [sedeId, area, supervisores]);
-
-  const handleWorkerChange = (cedula: string) => {
-    setCedulaTrabajador(cedula);
-    if (!cedula) {
-      setNombreTrabajador('');
-      setPuestoTrabajador('');
+  const handleAddPlanAccionOption = () => {
+    const res = storageService.addPlanAccion(newPlanAccion, {
+      email: user?.email || 'sst@mgconsultores.com',
+      name: user?.displayName || 'Responsable SST',
+    });
+    if (!res.added || !res.item) {
+      setPlanAccionError(res.error || 'No se pudo agregar la opción.');
       return;
     }
-    const found = workers.find(
-      (w) =>
-        w.cedula === cedula &&
-        (!lockedSiteId ||
-          String(w.sedeId || '').trim().toUpperCase() === lockedSiteId.trim().toUpperCase())
-    );
-    if (found) {
-      setNombreTrabajador(found.nombre);
-      setPuestoTrabajador(found.puesto);
-      if (isAdmin && found.sedeId && found.sedeId !== sedeId) {
-        setSedeId(found.sedeId);
-      }
+    setPlanesAccionOptions(res.options);
+    setHallazgos(res.item);
+    setNewPlanAccion('');
+    setPlanAccionError(null);
+  };
+
+  const handleDeletePlanAccionOption = (option: string) => {
+    const updated = storageService.deletePlanAccion(option, {
+      email: user?.email || 'sst@mgconsultores.com',
+      name: user?.displayName || 'Responsable SST',
+    });
+    setPlanesAccionOptions(updated);
+    if (hallazgos.trim().toLowerCase() === option.trim().toLowerCase()) {
+      setHallazgos('');
     }
+    setPlanAccionError(null);
   };
 
   const handleChecklistEvalChange = (itemId: string, val: 'Cumple' | 'No Cumple') => {
-    setEvaluacionChecklist((prev) => {
-      const next = { ...prev, [itemId]: val };
-      const nextHasNoCumple = Object.values(next).some((v) => v === 'No Cumple');
-      if (isEmergencyModule && !nextHasNoCumple) {
-        setEvidencias([]);
-      }
-      return next;
-    });
+    setEvaluacionChecklist((prev) => ({ ...prev, [itemId]: val }));
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -322,6 +314,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       };
       reader.readAsDataURL(f);
     });
+    e.target.value = '';
   };
 
   const removeEvidence = (id: string) => {
@@ -340,11 +333,6 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       }
     }
 
-    if (!observaciones.trim()) {
-      setErrorMsg('Las observaciones y descripción de la actividad son obligatorias.');
-      return;
-    }
-
     setIsSaving(true);
     setErrorMsg(null);
 
@@ -353,7 +341,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     const numeroRegistro =
       recordToEdit?.numeroRegistro || `${prefix}-${new Date().getFullYear()}-${correlative}`;
 
-    const finalEvidencias = isEmergencyModule && !hasNoCumple ? [] : evidencias;
+    const finalEvidencias = evidencias;
 
     const datosEspecificos = isEmergencyModule
       ? {
@@ -379,15 +367,15 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       fecha,
       sedeId: lockedSiteId || sedeId,
       area,
-      supervisor: supervisor || undefined,
-      cedulaTrabajador: cedulaTrabajador || undefined,
-      nombreTrabajador: nombreTrabajador || undefined,
-      puestoTrabajador: puestoTrabajador || undefined,
+      supervisor: recordToEdit?.supervisor || undefined,
+      cedulaTrabajador: recordToEdit?.cedulaTrabajador || undefined,
+      nombreTrabajador: recordToEdit?.nombreTrabajador || undefined,
+      puestoTrabajador: recordToEdit?.puestoTrabajador || undefined,
       responsableRegistro:
         (isExtintores && responsableInspeccion.trim()) || user?.displayName || 'Responsable SST',
       responsableEmail: user?.email || 'sst@mgconsultores.com',
       estado,
-      observaciones,
+      observaciones: observaciones.trim(),
       hallazgos: hallazgos || undefined,
       accionesPropuestas: accionesPropuestas || undefined,
       evidencias: finalEvidencias,
@@ -706,80 +694,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           )}
 
-          {/* Supervisor & Worker Lookup */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="field-supervisor" className="block font-bold text-slate-700 mb-1">
-                Supervisor de Área:
-              </label>
-              <input
-                id="field-supervisor"
-                type="text"
-                list="sst-supervisores-list"
-                value={supervisor}
-                onChange={(e) => setSupervisor(e.target.value)}
-                placeholder="Buscar o ingresar supervisor..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-              />
-              <datalist id="sst-supervisores-list">
-                {Array.from(
-                  new Set(
-                    workers
-                      .filter(
-                        (w) =>
-                          w.estado !== 'INACTIVO' &&
-                          (!sedeId ||
-                            sedeId === 'TODAS' ||
-                            String(w.sedeId || '').trim().toUpperCase() === sedeId.trim().toUpperCase()) &&
-                          (w.cargo || w.puesto || '').toUpperCase().includes('SUPERVISOR')
-                      )
-                      .map((w) => w.nombre.trim())
-                  )
-                ).map((supName) => (
-                  <option key={supName} value={supName} />
-                ))}
-              </datalist>
-            </div>
-
-            <div>
-              <label htmlFor="field-trabajador" className="block font-bold text-slate-700 mb-1">
-                Trabajador Asociado (del Maestro de Personal):
-              </label>
-              <select
-                id="field-trabajador"
-                value={cedulaTrabajador}
-                onChange={(e) => handleWorkerChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-              >
-                <option value="">-- No aplica / Inspección general de área --</option>
-                {workers
-                  .filter(
-                    (w) =>
-                      w.estado === 'ACTIVO' &&
-                      (!lockedSiteId ||
-                        String(w.sedeId || '').trim().toUpperCase() ===
-                          lockedSiteId.trim().toUpperCase())
-                  )
-                  .map((w) => (
-                    <option key={w.cedula} value={w.cedula}>
-                      {w.cedula} - {w.nombre} ({w.puesto})
-                    </option>
-                  ))}
-              </select>
-            </div>
-          </div>
-
-          {cedulaTrabajador && nombreTrabajador && (
-            <div className="rounded-lg bg-blue-50 border border-blue-200 p-2.5 flex items-center justify-between text-blue-900">
-              <div>
-                <span className="font-bold">{nombreTrabajador}</span>
-                <span className="text-[11px] text-blue-700 ml-2">({puestoTrabajador})</span>
-              </div>
-              <span className="text-[10px] font-bold bg-white px-2 py-0.5 rounded border border-blue-200">
-                C.C. {cedulaTrabajador}
-              </span>
-            </div>
-          )}
+          {/* Checklist section starts below */}
 
           {/* Emergency Checklist Evaluation: strictly Cumple / No Cumple */}
           {isEmergencyModule && emergencyChecklistItems.length > 0 && (
@@ -853,37 +768,243 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           )}
 
-          {/* Observaciones */}
+          {/* Observaciones (Opcional) */}
           <div>
             <label htmlFor="field-observaciones" className="block font-bold text-slate-700 mb-1">
-              Observaciones / Descripción del Registro: <span className="text-red-500">*</span>
+              Observaciones / Descripción del Registro:
             </label>
             <textarea
               id="field-observaciones"
               rows={3}
               value={observaciones}
               onChange={(e) => setObservaciones(e.target.value)}
-              placeholder="Detalla los hallazgos, condiciones observadas, elementos inspeccionados o novedad..."
+              placeholder="Detalla observaciones, condiciones observadas, elementos inspeccionados o novedad (opcional)..."
               className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-              required
             />
           </div>
 
-          {/* Hallazgos y Acciones */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="field-hallazgos" className="block font-bold text-slate-700 mb-1">
-                Hallazgos / Desviaciones:
+          {/* Espacio para Tomar o Adjuntar Foto / Evidencia */}
+          <div
+            className={`rounded-xl border p-3.5 transition-colors ${
+              isEmergencyModule && hasNoCumple
+                ? 'border-red-300 bg-red-50/50'
+                : 'border-slate-200 bg-slate-50/70'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <label
+                className={`font-bold flex items-center gap-1.5 ${
+                  isEmergencyModule && hasNoCumple ? 'text-red-800' : 'text-slate-700'
+                }`}
+              >
+                <Camera
+                  className={`h-4 w-4 ${
+                    isEmergencyModule && hasNoCumple ? 'text-red-600' : 'text-[#0A2958]'
+                  }`}
+                />
+                <span>
+                  {isEmergencyModule && hasNoCumple
+                    ? 'Tomar o Adjuntar Foto (Evidencia No Cumple):'
+                    : 'Tomar o Adjuntar Foto / Evidencias:'}
+                </span>
               </label>
-              <textarea
-                id="field-hallazgos"
-                rows={2}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                    isEmergencyModule && hasNoCumple
+                      ? 'bg-[#E60000] text-white hover:bg-red-700'
+                      : 'bg-[#0A2958] text-white hover:bg-[#123e80]'
+                  }`}
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Tomar Foto</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                  <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                  <span>Adjuntar Foto / Archivo</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*,.pdf,.doc,.docx"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {evidencias.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-4 text-center text-slate-500">
+                <p className="text-xs font-medium">
+                  No se han tomado ni adjuntado fotos o archivos en este registro.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                {evidencias.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="relative rounded-lg border border-slate-200 bg-white p-2 text-center group"
+                  >
+                    {ev.url.startsWith('data:image') ? (
+                      <img
+                        src={ev.url}
+                        alt={ev.nombre}
+                        className="h-20 w-full object-cover rounded mb-1 border border-slate-100"
+                      />
+                    ) : (
+                      <div className="h-20 w-full flex items-center justify-center rounded mb-1 bg-slate-50 border border-slate-100 text-slate-400">
+                        <FileText className="h-7 w-7" />
+                      </div>
+                    )}
+                    <span className="block truncate text-[11px] font-semibold text-slate-700">
+                      {ev.nombre}
+                    </span>
+                    <span className="text-[10px] text-slate-600">{ev.tamanoKb || 150} KB</span>
+                    <button
+                      type="button"
+                      onClick={() => removeEvidence(ev.id)}
+                      title="Eliminar evidencia"
+                      className="absolute -top-1.5 -right-1.5 rounded-full bg-red-600 p-1 text-white shadow-xs hover:bg-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Planes de Acción y Acciones Inmediatas */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="field-planes-accion" className="block font-bold text-slate-700">
+                  Planes de Acción:
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsManagingPlanesAccion((prev) => !prev);
+                    setPlanAccionError(null);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                    isManagingPlanesAccion
+                      ? 'bg-[#0A2958] text-white border-[#0A2958]'
+                      : 'bg-white text-[#0A2958] border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <ListPlus className="w-3.5 h-3.5" />
+                  <span>{isManagingPlanesAccion ? 'Cerrar' : 'Agregar / Eliminar'}</span>
+                </button>
+              </div>
+
+              <select
+                id="field-planes-accion"
                 value={hallazgos}
                 onChange={(e) => setHallazgos(e.target.value)}
-                placeholder="Condiciones subestándar o no conformidades identificadas..."
-                className="w-full rounded-lg border border-slate-200 p-2.5 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-              />
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+              >
+                <option value="">-- Seleccionar plan de acción --</option>
+                {hallazgos.trim() &&
+                  !planesAccionOptions.some(
+                    (opt) => opt.trim().toLowerCase() === hallazgos.trim().toLowerCase()
+                  ) && (
+                    <option value={hallazgos}>{hallazgos} (Guardado)</option>
+                  )}
+                {planesAccionOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+
+              {isManagingPlanesAccion && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newPlanAccion}
+                      onChange={(e) => {
+                        setNewPlanAccion(e.target.value);
+                        if (planAccionError) setPlanAccionError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddPlanAccionOption();
+                        }
+                      }}
+                      placeholder="Nueva opción de plan de acción..."
+                      className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddPlanAccionOption}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0A2958] hover:bg-[#123e80] px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar</span>
+                    </button>
+                  </div>
+
+                  {planAccionError && (
+                    <p className="text-[11px] font-semibold text-red-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{planAccionError}</span>
+                    </p>
+                  )}
+
+                  <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white max-h-36 overflow-y-auto">
+                    {planesAccionOptions.length === 0 ? (
+                      <div className="px-2.5 py-2 text-center text-[11px] text-slate-500">
+                        Sin opciones registradas. Agrega una arriba.
+                      </div>
+                    ) : (
+                      planesAccionOptions.map((opt) => {
+                        const isSelected =
+                          hallazgos.trim().toLowerCase() === opt.trim().toLowerCase();
+                        return (
+                          <div
+                            key={opt}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 ${
+                              isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setHallazgos(opt)}
+                              className="text-left flex-1 truncate font-semibold text-slate-700 cursor-pointer"
+                            >
+                              {opt}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePlanAccionOption(opt)}
+                              title={`Eliminar ${opt}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-red-600 hover:bg-red-50 rounded text-[11px] font-semibold cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Eliminar</span>
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
+
             <div>
               <label htmlFor="field-acciones" className="block font-bold text-slate-700 mb-1">
                 Acciones Inmediatas / Propuestas:
@@ -899,91 +1020,6 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           </div>
 
-          {/* Evidence Upload: hidden in Inspección Emergencias unless at least one item is No Cumple */}
-          {(!isEmergencyModule || hasNoCumple) && (
-            <div
-              className={
-                isEmergencyModule
-                  ? 'rounded-xl border border-red-200 bg-red-50/40 p-3.5'
-                  : ''
-              }
-            >
-              <div className="flex items-center justify-between mb-1.5">
-                <label
-                  className={`font-bold flex items-center gap-1.5 ${
-                    isEmergencyModule ? 'text-red-800' : 'text-slate-700'
-                  }`}
-                >
-                  <Camera
-                    className={`h-4 w-4 ${
-                      isEmergencyModule ? 'text-red-600' : 'text-[#0A2958]'
-                    }`}
-                  />
-                  <span>
-                    {isEmergencyModule
-                      ? 'Tomar o Adjuntar Foto (Evidencia No Cumple):'
-                      : 'Evidencias Fotográficas y Adjuntos:'}
-                  </span>
-                </label>
-                <label
-                  className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold ${
-                    isEmergencyModule
-                      ? 'bg-[#E60000] text-white hover:bg-red-700'
-                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {isEmergencyModule ? (
-                    <Camera className="h-3.5 w-3.5" />
-                  ) : (
-                    <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
-                  )}
-                  <span>{isEmergencyModule ? 'Tomar / Adjuntar Foto' : 'Adjuntar archivo/foto'}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept={isEmergencyModule ? 'image/*' : 'image/*,.pdf,.doc,.docx'}
-                    capture={isEmergencyModule ? 'environment' : undefined}
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {evidencias.length === 0 ? (
-                <p className="text-slate-500 italic py-2">
-                  No se han adjuntado evidencias a este registro.
-                </p>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                  {evidencias.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="relative rounded-lg border border-slate-200 bg-white p-2 text-center group"
-                    >
-                      {ev.url.startsWith('data:image') && (
-                        <img
-                          src={ev.url}
-                          alt={ev.nombre}
-                          className="h-14 w-full object-cover rounded mb-1 border border-slate-100"
-                        />
-                      )}
-                      <span className="block truncate text-[11px] font-semibold text-slate-700">
-                        {ev.nombre}
-                      </span>
-                      <span className="text-[10px] text-slate-600">{ev.tamanoKb || 150} KB</span>
-                      <button
-                        type="button"
-                        onClick={() => removeEvidence(ev.id)}
-                        className="absolute -top-1.5 -right-1.5 rounded-full bg-red-600 p-0.5 text-white shadow-xs hover:bg-red-700"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </form>
 
         {/* Footer */}
