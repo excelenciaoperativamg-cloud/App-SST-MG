@@ -1936,6 +1936,151 @@ export const storageService = {
     return true;
   },
 
+  addInspectionResponsable(
+    sedeId: string,
+    nombre: string,
+    cargo = 'Responsable SST',
+    auditUser?: { email: string; name: string }
+  ): { added: boolean; item?: EmergencyResponsableSST; error?: string } {
+    const cleanName = String(nombre || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) {
+      return { added: false, error: 'Ingresa el nombre del responsable de inspección.' };
+    }
+    const resolvedSede = this.resolveEmergencySedeCode(sedeId || '').toUpperCase();
+    if (!resolvedSede || resolvedSede === 'TODAS') {
+      return { added: false, error: 'Selecciona una sede específica para agregar el responsable.' };
+    }
+
+    const norm = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const emergencyList = this.getEmergencyResponsables();
+    const sstList = this.getSSTResponsables();
+
+    const activePool: EmergencyResponsableSST[] =
+      emergencyList.length > 0
+        ? emergencyList
+        : sstList.map((s) => ({ nombre: s.nombre, sedeId: s.sedeId, cargo: 'Responsable SST' }));
+
+    const duplicate = activePool.find((item) => {
+      const itemSede = this.resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '').toUpperCase();
+      return (
+        (itemSede === resolvedSede || itemSede === 'TODAS' || !itemSede) &&
+        norm(item.nombre) === norm(cleanName)
+      );
+    });
+    if (duplicate) {
+      return {
+        added: false,
+        error: `"${duplicate.nombre}" ya está registrado en la sede ${resolvedSede}.`,
+      };
+    }
+
+    const newEmergencyItem: EmergencyResponsableSST = {
+      nombre: cleanName,
+      sedeId: resolvedSede,
+      cargo: String(cargo || '').trim() || 'Responsable SST',
+    };
+
+    if (emergencyList.length > 0) {
+      this.safeSetItem(
+        KEYS.EMERGENCY_RESPONSABLES,
+        JSON.stringify([...emergencyList, newEmergencyItem])
+      );
+    }
+
+    const sstDup = sstList.some(
+      (item) =>
+        this.resolveEmergencySedeCode(item.sedeId).toUpperCase() === resolvedSede &&
+        norm(item.nombre) === norm(cleanName)
+    );
+    if (!sstDup) {
+      const newSstItem: SSTResponsableItem = {
+        id: `sst-resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sedeId: resolvedSede,
+        nombre: cleanName,
+      };
+      this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify([...sstList, newSstItem]));
+    }
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'CREAR',
+        'Responsable Inspección',
+        `${resolvedSede}-${cleanName}`,
+        `Agregado responsable de inspección "${cleanName}" en sede ${resolvedSede}`
+      );
+    }
+
+    this.notify();
+    return { added: true, item: newEmergencyItem };
+  },
+
+  deleteInspectionResponsable(
+    sedeId: string,
+    nombre: string,
+    auditUser?: { email: string; name: string }
+  ): boolean {
+    const cleanName = String(nombre || '').trim();
+    if (!cleanName) return false;
+    const resolvedSede = this.resolveEmergencySedeCode(sedeId || '').toUpperCase();
+
+    const norm = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const matchesTarget = (itemNombre: string, itemSedeRaw?: string) => {
+      if (norm(itemNombre) !== norm(cleanName)) return false;
+      if (!resolvedSede || resolvedSede === 'TODAS') return true;
+      const itemSede = this.resolveEmergencySedeCode(itemSedeRaw || '').toUpperCase();
+      return itemSede === resolvedSede || itemSede === 'TODAS' || !itemSede;
+    };
+
+    let removed = false;
+    const emergencyList = this.getEmergencyResponsables();
+    if (emergencyList.length > 0) {
+      const filteredEmergency = emergencyList.filter(
+        (item) => !matchesTarget(item.nombre, item.sedeId || item.sedeRaw)
+      );
+      if (filteredEmergency.length !== emergencyList.length) {
+        this.safeSetItem(KEYS.EMERGENCY_RESPONSABLES, JSON.stringify(filteredEmergency));
+        removed = true;
+      }
+    }
+
+    const sstList = this.getSSTResponsables();
+    const filteredSst = sstList.filter((item) => !matchesTarget(item.nombre, item.sedeId));
+    if (filteredSst.length !== sstList.length) {
+      this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify(filteredSst));
+      removed = true;
+    }
+
+    if (!removed) return false;
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'EDITAR',
+        'Responsable Inspección',
+        `${resolvedSede || 'TODAS'}-${cleanName}`,
+        `Eliminado responsable de inspección "${cleanName}" (${resolvedSede || 'TODAS'})`
+      );
+    }
+
+    this.notify();
+    return true;
+  },
+
   // ---------------- PLANES DE ACCIÓN (AGREGAR / ELIMINAR OPCIONES) ----------------
   getPlanesAccion(): string[] {
     try {

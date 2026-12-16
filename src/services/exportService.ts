@@ -24,7 +24,8 @@ export const exportService = {
       'Responsable Registro': r.responsableRegistro,
       'Estado': r.estado,
       'Observaciones / Hallazgos': r.observaciones,
-      'Acciones Propuestas': r.accionesPropuestas || 'N/A',
+      'Planes de Acción': r.hallazgos || 'N/A',
+      'Fecha de ejecución de Plan de acción': r.accionesPropuestas || 'N/A',
       'Fecha Creación': r.createdAt ? new Date(r.createdAt).toLocaleString('es-CO') : '',
     }));
 
@@ -48,7 +49,8 @@ export const exportService = {
       { wch: 22 },
       { wch: 14 },
       { wch: 45 },
-      { wch: 35 },
+      { wch: 24 },
+      { wch: 30 },
       { wch: 20 },
     ];
 
@@ -193,11 +195,11 @@ export const exportService = {
       doc.setFontSize(11);
       doc.setTextColor(10, 41, 88);
       doc.setFont('helvetica', 'bold');
-      doc.text('2. Hallazgos y Acciones Correctivas / Preventivas', 14, currentY);
+      doc.text('2. Planes de Acción y Fecha de Ejecución', 14, currentY);
 
       const actionData = [
-        ['Hallazgos Detectados:', record.hallazgos || 'Ninguno especificado.'],
-        ['Acciones Inmediatas / Propuestas:', record.accionesPropuestas || 'Medidas estándar de control aplicadas.'],
+        ['Planes de Acción:', record.hallazgos || 'Ninguno especificado.'],
+        ['Fecha de ejecución de Plan de acción:', record.accionesPropuestas || 'No especificada.'],
       ];
 
       autoTable(doc, {

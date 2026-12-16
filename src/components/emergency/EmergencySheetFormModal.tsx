@@ -10,6 +10,8 @@ import {
   Calendar,
   AlertTriangle,
   UserCheck,
+  UserPlus,
+  Plus,
   X,
   Save,
 } from 'lucide-react';
@@ -179,6 +181,9 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const [allResponsablesSST, setAllResponsablesSST] = useState<EmergencyResponsableSST[]>(() =>
     loadFallbackResponsables()
   );
+  const [isManagingResponsables, setIsManagingResponsables] = useState(false);
+  const [newResponsableName, setNewResponsableName] = useState('');
+  const [responsableManagerError, setResponsableManagerError] = useState<string | null>(null);
 
   useEffect(() => {
     const refreshResp = () => {
@@ -460,6 +465,9 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     }
 
     setValues(initial);
+    setIsManagingResponsables(false);
+    setNewResponsableName('');
+    setResponsableManagerError(null);
   }, [
     isOpen,
     sheet,
@@ -1093,7 +1101,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 );
               }
 
-              if (isExtintorSheet && isResponsableInspeccionHeader(header) && extintoresResponsables.length > 0) {
+              if (isExtintorSheet && isResponsableInspeccionHeader(header)) {
                 const knownNames = new Set(
                   extintoresResponsables.map((r) => r.nombre.trim().toUpperCase())
                 );
@@ -1105,25 +1113,86 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     ? effectiveLoggedSede
                     : 'Todas las sedes';
 
+                const handleAddResp = () => {
+                  const res = storageService.addInspectionResponsable(
+                    effectiveLoggedSede,
+                    newResponsableName,
+                    'Responsable SST',
+                    {
+                      email: user?.email || 'sst@mgconsultores.com',
+                      name: user?.displayName || 'Responsable SST',
+                    }
+                  );
+                  if (!res.added || !res.item) {
+                    setResponsableManagerError(
+                      res.error || 'No se pudo agregar el responsable.'
+                    );
+                    return;
+                  }
+                  setAllResponsablesSST(loadFallbackResponsables());
+                  handleFieldChange(header, res.item.nombre);
+                  setNewResponsableName('');
+                  setResponsableManagerError(null);
+                };
+
+                const handleDeleteResp = (resp: EmergencyResponsableSST) => {
+                  const targetSede = resp.sedeId || effectiveLoggedSede;
+                  const removed = storageService.deleteInspectionResponsable(
+                    targetSede,
+                    resp.nombre,
+                    {
+                      email: user?.email || 'sst@mgconsultores.com',
+                      name: user?.displayName || 'Responsable SST',
+                    }
+                  );
+                  if (!removed) return;
+                  setAllResponsablesSST(loadFallbackResponsables());
+                  if (val.trim().toUpperCase() === resp.nombre.trim().toUpperCase()) {
+                    handleFieldChange(header, '');
+                  }
+                  setResponsableManagerError(null);
+                };
+
                 return (
-                  <div key={header} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
+                  <div key={header} className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="block font-bold text-[#0A2958]">
                         {header} {required && <span className="text-[#E60000]">*</span>}
                       </label>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                        Responsables_SST ({sedeLabel})
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                          Responsables_SST ({sedeLabel})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsManagingResponsables((prev) => !prev);
+                            setResponsableManagerError(null);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                            isManagingResponsables
+                              ? 'bg-[#0A2958] text-white border-[#0A2958]'
+                              : 'bg-white text-[#0A2958] border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>{isManagingResponsables ? 'Cerrar' : 'Agregar / Eliminar'}</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="relative">
-                      <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                       <select
                         value={val}
                         onChange={(e) => handleFieldChange(header, e.target.value)}
                         required={required}
                         className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
                       >
-                        <option value="">Seleccionar responsable de inspección...</option>
+                        <option value="">
+                          {extintoresResponsables.length > 0
+                            ? 'Seleccionar responsable de inspección...'
+                            : `Sin responsables en ${sedeLabel} — usa "Agregar / Eliminar"`}
+                        </option>
                         {hasLegacyValue && <option value={val}>{val}</option>}
                         {extintoresResponsables.map((resp) => (
                           <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
@@ -1133,6 +1202,82 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         ))}
                       </select>
                     </div>
+
+                    {isManagingResponsables && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2 shadow-xs">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={newResponsableName}
+                            onChange={(e) => {
+                              setNewResponsableName(e.target.value);
+                              if (responsableManagerError) setResponsableManagerError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddResp();
+                              }
+                            }}
+                            placeholder={`Nuevo responsable para ${sedeLabel}...`}
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddResp}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#0A2958] hover:bg-[#123e80] px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Agregar</span>
+                          </button>
+                        </div>
+
+                        {responsableManagerError && (
+                          <p className="text-[11px] font-semibold text-red-600 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{responsableManagerError}</span>
+                          </p>
+                        )}
+
+                        <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white max-h-40 overflow-y-auto">
+                          {extintoresResponsables.length === 0 ? (
+                            <div className="px-2.5 py-2 text-center text-[11px] text-slate-500">
+                              Sin responsables registrados en {sedeLabel}. Agrega uno arriba.
+                            </div>
+                          ) : (
+                            extintoresResponsables.map((resp) => {
+                              const isSelected =
+                                val.trim().toUpperCase() === resp.nombre.trim().toUpperCase();
+                              return (
+                                <div
+                                  key={`${resp.sedeId}-${resp.nombre}`}
+                                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 ${
+                                    isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFieldChange(header, resp.nombre)}
+                                    className="text-left flex-1 truncate font-semibold text-slate-700 cursor-pointer"
+                                  >
+                                    {resp.nombre}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteResp(resp)}
+                                    title={`Eliminar ${resp.nombre}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-red-600 hover:bg-red-50 rounded text-[11px] font-semibold cursor-pointer shrink-0"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Eliminar</span>
+                                  </button>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               }
