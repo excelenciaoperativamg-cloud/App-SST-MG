@@ -14,6 +14,9 @@ import {
   Upload,
   Search,
   ChevronDown,
+  UserCheck,
+  UserPlus,
+  Plus,
 } from 'lucide-react';
 import {
   EntregaEPPMGRecord,
@@ -25,6 +28,7 @@ import {
   getMesNumero,
   getAnioFecha,
   formatCOP,
+  SSTResponsableItem,
 } from '../../types/epp';
 import { PersonnelWorker } from '../../types';
 import { storageService } from '../../services/storageService';
@@ -229,6 +233,12 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
   const [firmaTrabajador, setFirmaTrabajador] = useState<string>('');
   // 18. Responsable SST
   const [responsableSST, setResponsableSST] = useState('');
+  const [allSSTResponsables, setAllSSTResponsables] = useState<SSTResponsableItem[]>(() =>
+    storageService.getSSTResponsables()
+  );
+  const [isManagingResponsables, setIsManagingResponsables] = useState(false);
+  const [newResponsableName, setNewResponsableName] = useState('');
+  const [responsableManagerError, setResponsableManagerError] = useState<string | null>(null);
   // 19. Firma SST
   const [firmaSST, setFirmaSST] = useState<string>('');
 
@@ -236,6 +246,45 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
   const [observaciones, setObservaciones] = useState('');
   const [matchedWorker, setMatchedWorker] = useState<PersonnelWorker | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncResponsables = () => {
+      setAllSSTResponsables(storageService.getSSTResponsables());
+    };
+    syncResponsables();
+    window.addEventListener('mg-sst-data-change', syncResponsables);
+    return () => window.removeEventListener('mg-sst-data-change', syncResponsables);
+  }, [isOpen]);
+
+  const effectiveFormSede = useMemo(() => {
+    const raw = !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : sede;
+    return storageService.resolveEmergencySedeCode(raw || 'MG-HA').toUpperCase();
+  }, [isAdmin, userSiteId, sede]);
+
+  const responsablesForSede = useMemo(() => {
+    if (!effectiveFormSede || effectiveFormSede === 'TODAS') {
+      return allSSTResponsables;
+    }
+    return allSSTResponsables.filter(
+      (item) =>
+        storageService.resolveEmergencySedeCode(item.sedeId).toUpperCase() === effectiveFormSede
+    );
+  }, [allSSTResponsables, effectiveFormSede]);
+
+  // Keep Responsable SST valid when sede changes (for new deliveries)
+  useEffect(() => {
+    if (!isOpen || editingDelivery) return;
+    if (!responsableSST) return;
+    const existsInSede = responsablesForSede.some(
+      (r) => normalizeSearch(r.nombre) === normalizeSearch(responsableSST)
+    );
+    if (!existsInSede) {
+      const userMatched = responsablesForSede.find(
+        (r) => normalizeSearch(r.nombre) === normalizeSearch(user?.displayName || '')
+      );
+      setResponsableSST(userMatched ? userMatched.nombre : '');
+    }
+  }, [effectiveFormSede, responsablesForSede, isOpen, editingDelivery, responsableSST, user?.displayName]);
 
   // Cerrar desplegables al hacer clic fuera
   useEffect(() => {
@@ -465,15 +514,52 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
       setEstado('Entregado y Firmado');
       setFotoEntrega('');
       setFirmaTrabajador('');
-      setResponsableSST(user?.displayName || 'Supervisor SST MG Consultores');
+      const initSedeCode = storageService
+        .resolveEmergencySedeCode(scopedSiteId || 'MG-HA')
+        .toUpperCase();
+      const initList = storageService.getSSTResponsablesBySede(initSedeCode);
+      const userMatched = initList.find(
+        (r) => normalizeSearch(r.nombre) === normalizeSearch(user?.displayName || '')
+      );
+      setResponsableSST(userMatched ? userMatched.nombre : '');
       setFirmaSST('');
       setObservaciones('');
       setMatchedWorker(null);
     }
     setIsSupervisorOpen(false);
     setOpenEppUid(null);
+    setIsManagingResponsables(false);
+    setNewResponsableName('');
+    setResponsableManagerError(null);
     setError(null);
   }, [editingDelivery, isOpen]);
+
+  const handleAddResponsableSST = () => {
+    const res = storageService.addSSTResponsable(effectiveFormSede, newResponsableName, {
+      email: user?.email || 'sst@mgconsultores.com',
+      name: user?.displayName || 'Responsable SST',
+    });
+    if (!res.added || !res.item) {
+      setResponsableManagerError(res.error || 'No se pudo agregar el responsable SST.');
+      return;
+    }
+    setAllSSTResponsables(storageService.getSSTResponsables());
+    setResponsableSST(res.item.nombre);
+    setNewResponsableName('');
+    setResponsableManagerError(null);
+  };
+
+  const handleDeleteResponsableSST = (item: SSTResponsableItem) => {
+    storageService.deleteSSTResponsable(item.id, {
+      email: user?.email || 'sst@mgconsultores.com',
+      name: user?.displayName || 'Responsable SST',
+    });
+    setAllSSTResponsables(storageService.getSSTResponsables());
+    if (normalizeSearch(responsableSST) === normalizeSearch(item.nombre)) {
+      setResponsableSST('');
+    }
+    setResponsableManagerError(null);
+  };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -578,7 +664,7 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
     }
 
     if (!responsableSST.trim()) {
-      showValidationError('Por favor ingrese el responsable SST (18. Responsable SST).');
+      showValidationError('Por favor seleccione el responsable SST (18. Responsable SST).');
       return;
     }
 
@@ -1359,19 +1445,158 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
               </span>
             </div>
 
-            {/* 18. Responsable SST */}
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">
-                18. Responsable SST (Quien Realiza la Entrega) *
-              </label>
-              <input
-                type="text"
-                value={responsableSST}
-                onChange={(e) => setResponsableSST(e.target.value)}
-                placeholder="Nombre y cargo del responsable SST"
-                className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-                required
-              />
+            {/* 18. Responsable SST (según sede, con agregar/eliminar) */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block font-bold text-slate-700">
+                  18. Responsable SST (Quien Realiza la Entrega) *
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                    Sede: {effectiveFormSede} ({responsablesForSede.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsManagingResponsables((prev) => !prev);
+                      setResponsableManagerError(null);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      isManagingResponsables
+                        ? 'bg-[#0A2958] text-white border-[#0A2958]'
+                        : 'bg-white text-[#0A2958] border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{isManagingResponsables ? 'Cerrar gestión' : 'Agregar / Eliminar'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative">
+                <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                <select
+                  value={responsableSST}
+                  onChange={(e) => setResponsableSST(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
+                  required
+                >
+                  <option value="">
+                    {responsablesForSede.length > 0
+                      ? `Seleccionar responsable SST (${effectiveFormSede})...`
+                      : `Sin responsables registrados en ${effectiveFormSede} — usa "Agregar / Eliminar"`}
+                  </option>
+                  {responsableSST.trim() &&
+                    !responsablesForSede.some(
+                      (r) => normalizeSearch(r.nombre) === normalizeSearch(responsableSST)
+                    ) && (
+                      <option value={responsableSST}>
+                        {responsableSST} (Registro guardado)
+                      </option>
+                    )}
+                  {responsablesForSede.map((resp) => (
+                    <option key={resp.id} value={resp.nombre}>
+                      {resp.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {isManagingResponsables && (
+                <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-3 shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#0A2958] uppercase tracking-wide">
+                      Gestionar Responsables SST — {effectiveFormSede}
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Se muestran únicamente los de esta sede
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={newResponsableName}
+                      onChange={(e) => {
+                        setNewResponsableName(e.target.value);
+                        if (responsableManagerError) setResponsableManagerError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddResponsableSST();
+                        }
+                      }}
+                      placeholder={`Nuevo responsable SST para ${effectiveFormSede}...`}
+                      className="flex-1 px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#0A2958] focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddResponsableSST}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#0A2958] hover:bg-[#123e80] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar</span>
+                    </button>
+                  </div>
+
+                  {responsableManagerError && (
+                    <p className="text-[11px] font-semibold text-red-600 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{responsableManagerError}</span>
+                    </p>
+                  )}
+
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden max-h-48 overflow-y-auto">
+                    {responsablesForSede.length === 0 ? (
+                      <div className="px-3 py-3 text-center text-[11px] text-slate-500">
+                        No hay responsables SST registrados para la sede {effectiveFormSede}.
+                      </div>
+                    ) : (
+                      responsablesForSede.map((item) => {
+                        const isSelected =
+                          normalizeSearch(responsableSST) === normalizeSearch(item.nombre);
+                        return (
+                          <div
+                            key={item.id}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 transition-colors ${
+                              isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setResponsableSST(item.nombre)}
+                              className="flex items-center gap-2 text-left flex-1 min-w-0 cursor-pointer"
+                            >
+                              <span
+                                className={`truncate font-semibold ${
+                                  isSelected ? 'text-[#0A2958]' : 'text-slate-700'
+                                }`}
+                              >
+                                {item.nombre}
+                              </span>
+                              {isSelected && (
+                                <span className="text-[10px] font-bold text-[#0A2958] bg-white border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
+                                  Seleccionado
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteResponsableSST(item)}
+                              title={`Eliminar a ${item.nombre}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-red-600 hover:bg-red-50 rounded-md text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Eliminar</span>
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Dual Signature Pads */}

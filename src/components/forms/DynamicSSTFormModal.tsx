@@ -76,14 +76,24 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   >({});
   const [fechaRecarga, setFechaRecarga] = useState<string>('');
   const [responsableInspeccion, setResponsableInspeccion] = useState<string>('');
+  const loadFallbackResponsables = (): EmergencyResponsableSST[] => {
+    const fromDrive = storageService.getEmergencyResponsables();
+    if (fromDrive.length > 0) return fromDrive;
+    return storageService.getSSTResponsables().map((item) => ({
+      nombre: item.nombre,
+      sedeId: item.sedeId,
+      cargo: 'Responsable SST',
+    }));
+  };
+
   const [allResponsablesSST, setAllResponsablesSST] = useState<EmergencyResponsableSST[]>(() =>
-    storageService.getEmergencyResponsables()
+    loadFallbackResponsables()
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    const refreshResp = () => setAllResponsablesSST(storageService.getEmergencyResponsables());
+    const refreshResp = () => setAllResponsablesSST(loadFallbackResponsables());
     refreshResp();
     window.addEventListener('mg-sst-data-change', refreshResp);
     return () => window.removeEventListener('mg-sst-data-change', refreshResp);

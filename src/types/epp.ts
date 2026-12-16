@@ -417,3 +417,28 @@ export type EPPDeliveryRecord = EntregaEPPMGRecord;
 export type EPPItemCatalog = EPPCatalogItem;
 export const EPP_CATALOG = CATALOGO_EPPS;
 export type EPPDeliveryReason = string;
+
+export interface SSTResponsableItem {
+  id: string;
+  sedeId: string;
+  nombre: string;
+}
+
+export const DEFAULT_SST_RESPONSABLES: SSTResponsableItem[] = [
+  // MG-SC
+  { id: 'sst-sc-1', sedeId: 'MG-SC', nombre: 'Paula Andrea Gómez Gutiérrez' },
+  { id: 'sst-sc-2', sedeId: 'MG-SC', nombre: 'Angelica Johana Moreno Abril' },
+  { id: 'sst-sc-3', sedeId: 'MG-SC', nombre: 'Pasante' },
+  // MG-HA
+  { id: 'sst-ha-1', sedeId: 'MG-HA', nombre: 'Gina Carolina Ariza' },
+  { id: 'sst-ha-2', sedeId: 'MG-HA', nombre: 'Karen Natalia Albarracín' },
+  { id: 'sst-ha-3', sedeId: 'MG-HA', nombre: 'María Paula Cárdenas Tapias' },
+  { id: 'sst-ha-4', sedeId: 'MG-HA', nombre: 'Pasante' },
+  // MG-MG
+  { id: 'sst-mg-1', sedeId: 'MG-MG', nombre: 'Luz Alisleyda Rojas' },
+  { id: 'sst-mg-2', sedeId: 'MG-MG', nombre: 'Lizeth Ximena Oliveros Ortega' },
+  { id: 'sst-mg-3', sedeId: 'MG-MG', nombre: 'Paula Andrea Hernández García' },
+  { id: 'sst-mg-4', sedeId: 'MG-MG', nombre: 'Deicy Marcela Gómez Neira' },
+  { id: 'sst-mg-5', sedeId: 'MG-MG', nombre: 'Pasante' },
+];
+

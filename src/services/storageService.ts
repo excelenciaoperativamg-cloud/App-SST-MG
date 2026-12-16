@@ -18,6 +18,8 @@ import {
   getMesEspanol,
   getAnioFecha,
   EPPDeliveryRecord,
+  SSTResponsableItem,
+  DEFAULT_SST_RESPONSABLES,
 } from '../types/epp';
 import {
   EmergencySheetData,
@@ -58,6 +60,7 @@ const KEYS = {
   BRIGADA_INSCRIPCIONES: 'mg_sst_brigada_inscripciones_v1',
   BRIGADA_HOJAS_VIDA: 'mg_sst_brigada_hojas_vida_v1',
   BRIGADA_CONCEPTOS: 'mg_sst_brigada_conceptos_v1',
+  SST_RESPONSABLES: 'mg_sst_responsables_sst_v1',
 };
 
 // Initial sample seed workers from sheet Maestro of App_SST MG
@@ -1799,7 +1802,15 @@ export const storageService = {
   },
 
   getEmergencyResponsablesBySede(sedeId?: string): EmergencyResponsableSST[] {
-    const all = this.getEmergencyResponsables();
+    const emergencyAll = this.getEmergencyResponsables();
+    const all: EmergencyResponsableSST[] =
+      emergencyAll.length > 0
+        ? emergencyAll
+        : this.getSSTResponsables().map((item) => ({
+            nombre: item.nombre,
+            sedeId: item.sedeId,
+            cargo: 'Responsable SST',
+          }));
     const resolvedTarget = sedeId ? this.resolveEmergencySedeCode(sedeId).toUpperCase() : '';
     if (!resolvedTarget || resolvedTarget === 'TODAS') {
       return all;
@@ -1808,6 +1819,113 @@ export const storageService = {
       const itemSede = this.resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '').toUpperCase();
       return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
     });
+  },
+
+  // ---------------- RESPONSABLES SST POR SEDE (AGREGAR / ELIMINAR) ----------------
+  getSSTResponsables(): SSTResponsableItem[] {
+    try {
+      const stored = localStorage.getItem(KEYS.SST_RESPONSABLES);
+      if (stored === null) {
+        this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify(DEFAULT_SST_RESPONSABLES));
+        return [...DEFAULT_SST_RESPONSABLES];
+      }
+      const parsed = JSON.parse(stored);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [...DEFAULT_SST_RESPONSABLES];
+    }
+  },
+
+  getSSTResponsablesBySede(sedeId?: string): SSTResponsableItem[] {
+    const all = this.getSSTResponsables();
+    const resolvedTarget = sedeId ? this.resolveEmergencySedeCode(sedeId).toUpperCase() : '';
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return all;
+    }
+    return all.filter(
+      (item) => this.resolveEmergencySedeCode(item.sedeId).toUpperCase() === resolvedTarget
+    );
+  },
+
+  addSSTResponsable(
+    sedeId: string,
+    nombre: string,
+    auditUser?: { email: string; name: string }
+  ): { added: boolean; item?: SSTResponsableItem; error?: string } {
+    const cleanName = String(nombre || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) {
+      return { added: false, error: 'Ingresa el nombre del responsable SST.' };
+    }
+    const resolvedSede = this.resolveEmergencySedeCode(sedeId || 'MG-HA').toUpperCase();
+    if (!resolvedSede || resolvedSede === 'TODAS') {
+      return { added: false, error: 'Selecciona una sede específica para agregar el responsable.' };
+    }
+
+    const norm = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const list = this.getSSTResponsables();
+    const duplicate = list.find(
+      (item) =>
+        this.resolveEmergencySedeCode(item.sedeId).toUpperCase() === resolvedSede &&
+        norm(item.nombre) === norm(cleanName)
+    );
+    if (duplicate) {
+      return {
+        added: false,
+        error: `"${duplicate.nombre}" ya está registrado en la sede ${resolvedSede}.`,
+      };
+    }
+
+    const newItem: SSTResponsableItem = {
+      id: `sst-resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sedeId: resolvedSede,
+      nombre: cleanName,
+    };
+
+    const updated = [...list, newItem];
+    this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify(updated));
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'CREAR',
+        'Responsable SST',
+        newItem.id,
+        `Agregado responsable SST "${newItem.nombre}" a la sede ${newItem.sedeId}`
+      );
+    }
+
+    this.notify();
+    return { added: true, item: newItem };
+  },
+
+  deleteSSTResponsable(id: string, auditUser?: { email: string; name: string }): boolean {
+    const list = this.getSSTResponsables();
+    const target = list.find((item) => item.id === id);
+    if (!target) return false;
+
+    const updated = list.filter((item) => item.id !== id);
+    this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify(updated));
+
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        'EDITAR',
+        'Responsable SST',
+        id,
+        `Eliminado responsable SST "${target.nombre}" de la sede ${target.sedeId}`
+      );
+    }
+
+    this.notify();
+    return true;
   },
 
   // ---------------- INSPECCIÓN EMERGENCIAS (DRIVE SHEETS DINÁMICOS) ----------------

@@ -165,13 +165,23 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const [values, setValues] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const loadFallbackResponsables = (): EmergencyResponsableSST[] => {
+    const fromDrive = storageService.getEmergencyResponsables();
+    if (fromDrive.length > 0) return fromDrive;
+    return storageService.getSSTResponsables().map((item) => ({
+      nombre: item.nombre,
+      sedeId: item.sedeId,
+      cargo: 'Responsable SST',
+    }));
+  };
+
   const [allResponsablesSST, setAllResponsablesSST] = useState<EmergencyResponsableSST[]>(() =>
-    storageService.getEmergencyResponsables()
+    loadFallbackResponsables()
   );
 
   useEffect(() => {
     const refreshResp = () => {
-      setAllResponsablesSST(storageService.getEmergencyResponsables());
+      setAllResponsablesSST(loadFallbackResponsables());
     };
     refreshResp();
     window.addEventListener('mg-sst-data-change', refreshResp);
