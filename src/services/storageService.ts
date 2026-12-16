@@ -25,6 +25,13 @@ import {
   EmergencyResponsableSST,
 } from '../types/emergency';
 import {
+  BrigadaInscripcion,
+  BrigadaHojaVida,
+  BrigadaConceptoAptitud,
+  BrigadistaConsolidado,
+  BrigadaConceptoEstado,
+} from '../types/brigada';
+import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
   INITIAL_EPS,
@@ -48,6 +55,9 @@ const KEYS = {
   IMPORT_HISTORY: 'mg_sst_import_history',
   EMERGENCY_SHEETS: 'mg_sst_emergency_sheets_v1',
   EMERGENCY_RESPONSABLES: 'mg_sst_emergency_responsables_v1',
+  BRIGADA_INSCRIPCIONES: 'mg_sst_brigada_inscripciones_v1',
+  BRIGADA_HOJAS_VIDA: 'mg_sst_brigada_hojas_vida_v1',
+  BRIGADA_CONCEPTOS: 'mg_sst_brigada_conceptos_v1',
 };
 
 // Initial sample seed workers from sheet Maestro of App_SST MG
@@ -1940,6 +1950,370 @@ export const storageService = {
     }
     this.notify();
     return true;
+  },
+
+  // ---------------- BRIGADA DE EMERGENCIAS ----------------
+  getBrigadaInscripciones(sedeId?: string): BrigadaInscripcion[] {
+    try {
+      const stored = localStorage.getItem(KEYS.BRIGADA_INSCRIPCIONES);
+      const list: BrigadaInscripcion[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      return list.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === sedeId.trim().toUpperCase()
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveBrigadaInscripcion(
+    item: BrigadaInscripcion,
+    auditUser: { email: string; name: string }
+  ): BrigadaInscripcion {
+    const list = this.getBrigadaInscripciones();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: BrigadaInscripcion = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.BRIGADA_INSCRIPCIONES, JSON.stringify(updated));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Brigada - Acta de Inscripción',
+      toSave.numeroActa,
+      `${index === -1 ? 'Registro' : 'Actualización'} de inscripción de brigadista ${toSave.nombreApellidos} (C.C. ${toSave.cedula}) en sede ${toSave.sedeId}`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteBrigadaInscripcion(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getBrigadaInscripciones();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.BRIGADA_INSCRIPCIONES, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Brigada - Acta de Inscripción',
+      target.numeroActa,
+      `Eliminación de acta de inscripción ${target.numeroActa} (${target.nombreApellidos})`
+    );
+    this.notify();
+    return true;
+  },
+
+  getBrigadaHojasVida(sedeId?: string): BrigadaHojaVida[] {
+    try {
+      const stored = localStorage.getItem(KEYS.BRIGADA_HOJAS_VIDA);
+      const list: BrigadaHojaVida[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      return list.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === sedeId.trim().toUpperCase()
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveBrigadaHojaVida(
+    item: BrigadaHojaVida,
+    auditUser: { email: string; name: string }
+  ): BrigadaHojaVida {
+    const list = this.getBrigadaHojasVida();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: BrigadaHojaVida = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.BRIGADA_HOJAS_VIDA, JSON.stringify(updated));
+
+    // Sincronizar automáticamente el Concepto de Aptitud si se diligenció en la Sección 7
+    if (
+      toSave.aceptaCandidato === 'SI' ||
+      toSave.aceptaCandidato === 'NO' ||
+      toSave.justificacionConcepto.trim() ||
+      toSave.firmaMedico
+    ) {
+      const conceptos = this.getBrigadaConceptos();
+      const existingConcepto = conceptos.find(
+        (c) =>
+          c.hojaVidaId === toSave.id ||
+          (c.cedula && String(c.cedula).trim() === String(toSave.cedula).trim())
+      );
+      const estadoAptitud: BrigadaConceptoEstado =
+        toSave.aceptaCandidato === 'SI'
+          ? 'APTO'
+          : toSave.aceptaCandidato === 'NO'
+          ? 'NO_APTO'
+          : 'PENDIENTE';
+
+      const syncedConcepto: BrigadaConceptoAptitud = {
+        id: existingConcepto?.id || `con-${Date.now()}`,
+        sedeId: toSave.sedeId,
+        cedula: toSave.cedula,
+        nombreBrigadista: toSave.apellidosNombres,
+        cargo: toSave.cargoDesempenado,
+        area: toSave.areaTrabajo,
+        rolBrigada: toSave.rolBrigada || existingConcepto?.rolBrigada,
+        estadoAptitud,
+        aceptaCandidato: toSave.aceptaCandidato,
+        justificacionConcepto: toSave.justificacionConcepto,
+        restriccionesRecomendaciones: existingConcepto?.restriccionesRecomendaciones || '',
+        fechaConcepto: toSave.fechaConcepto || existingConcepto?.fechaConcepto || '',
+        fechaVigenciaHasta: existingConcepto?.fechaVigenciaHasta || '',
+        nombreMedico: toSave.nombreMedico || existingConcepto?.nombreMedico || '',
+        registroMedico: toSave.registroMedico || existingConcepto?.registroMedico || '',
+        ipsEntidad: existingConcepto?.ipsEntidad || '',
+        firmaMedico: toSave.firmaMedico || existingConcepto?.firmaMedico || '',
+        soporteArchivo: existingConcepto?.soporteArchivo,
+        soporteNombre: existingConcepto?.soporteNombre,
+        hojaVidaId: toSave.id,
+        inscripcionId: existingConcepto?.inscripcionId,
+        createdAt: existingConcepto?.createdAt || now,
+        updatedAt: now,
+        createdBy: existingConcepto?.createdBy || auditUser.email,
+      };
+
+      const updatedConceptos = existingConcepto
+        ? conceptos.map((c) => (c.id === existingConcepto.id ? syncedConcepto : c))
+        : [syncedConcepto, ...conceptos];
+      this.safeSetItem(KEYS.BRIGADA_CONCEPTOS, JSON.stringify(updatedConceptos));
+    }
+
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Brigada - Hoja de Vida',
+      toSave.codigoDocumento,
+      `${index === -1 ? 'Creación' : 'Actualización'} de Hoja de Vida de brigadista ${toSave.apellidosNombres} (C.C. ${toSave.cedula})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteBrigadaHojaVida(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getBrigadaHojasVida();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.BRIGADA_HOJAS_VIDA, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Brigada - Hoja de Vida',
+      target.codigoDocumento,
+      `Eliminación de Hoja de Vida ${target.codigoDocumento} (${target.apellidosNombres})`
+    );
+    this.notify();
+    return true;
+  },
+
+  getBrigadaConceptos(sedeId?: string): BrigadaConceptoAptitud[] {
+    try {
+      const stored = localStorage.getItem(KEYS.BRIGADA_CONCEPTOS);
+      const list: BrigadaConceptoAptitud[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      return list.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === sedeId.trim().toUpperCase()
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveBrigadaConcepto(
+    item: BrigadaConceptoAptitud,
+    auditUser: { email: string; name: string }
+  ): BrigadaConceptoAptitud {
+    const list = this.getBrigadaConceptos();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const estadoAptitud: BrigadaConceptoEstado =
+      item.aceptaCandidato === 'SI'
+        ? 'APTO'
+        : item.aceptaCandidato === 'NO'
+        ? 'NO_APTO'
+        : 'PENDIENTE';
+
+    const toSave: BrigadaConceptoAptitud = {
+      ...item,
+      estadoAptitud,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.BRIGADA_CONCEPTOS, JSON.stringify(updated));
+
+    // Reflejar el concepto médico en la Hoja de Vida vinculada por ID o Cédula
+    const hojas = this.getBrigadaHojasVida();
+    const linkedHvIdx = hojas.findIndex(
+      (h) =>
+        (toSave.hojaVidaId && h.id === toSave.hojaVidaId) ||
+        (toSave.cedula && String(h.cedula).trim() === String(toSave.cedula).trim())
+    );
+    if (linkedHvIdx !== -1) {
+      const hv = hojas[linkedHvIdx];
+      const nextHojas = [...hojas];
+      nextHojas[linkedHvIdx] = {
+        ...hv,
+        aceptaCandidato: toSave.aceptaCandidato,
+        justificacionConcepto: toSave.justificacionConcepto,
+        fechaConcepto: toSave.fechaConcepto,
+        nombreMedico: toSave.nombreMedico,
+        registroMedico: toSave.registroMedico,
+        firmaMedico: toSave.firmaMedico || hv.firmaMedico,
+        updatedAt: now,
+      };
+      this.safeSetItem(KEYS.BRIGADA_HOJAS_VIDA, JSON.stringify(nextHojas));
+    }
+
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Brigada - Concepto de Aptitud',
+      toSave.cedula,
+      `Concepto de aptitud (${estadoAptitud}) registrado para ${toSave.nombreBrigadista} (C.C. ${toSave.cedula})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteBrigadaConcepto(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getBrigadaConceptos();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.BRIGADA_CONCEPTOS, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Brigada - Concepto de Aptitud',
+      target.cedula,
+      `Eliminación de concepto de aptitud de ${target.nombreBrigadista} (C.C. ${target.cedula})`
+    );
+    this.notify();
+    return true;
+  },
+
+  getBrigadaConsolidado(sedeId?: string): BrigadistaConsolidado[] {
+    const inscripciones = this.getBrigadaInscripciones(sedeId);
+    const hojas = this.getBrigadaHojasVida(sedeId);
+    const conceptos = this.getBrigadaConceptos(sedeId);
+    const workers = this.getWorkers();
+    const workerByCedula = new Map(workers.map((w) => [String(w.cedula).trim(), w]));
+
+    const map = new Map<string, BrigadistaConsolidado>();
+
+    const ensureEntry = (cedulaRaw: string, fallbackNombre: string, fallbackSede: string) => {
+      const cedula = String(cedulaRaw || '').trim();
+      const key = cedula || `NOMBRE::${fallbackNombre.trim().toUpperCase()}`;
+      if (!map.has(key)) {
+        const master = cedula ? workerByCedula.get(cedula) : undefined;
+        map.set(key, {
+          cedula: cedula || 'S/N',
+          nombre: master?.nombre || fallbackNombre || 'Sin nombre',
+          sedeId: fallbackSede || master?.sedeId || 'MG-MG',
+          area: master?.area || 'Sin área',
+          cargo: master?.cargo || master?.puesto || 'Sin cargo',
+          rolBrigada: 'Brigadista Integral',
+          celular: '',
+          grupoSanguineoRH: '',
+          eps: master?.eps || '',
+          arl: master?.arl || '',
+          fechaIngresoBrigada: '',
+          estadoBrigadista: 'ACTIVO',
+          estadoAptitud: 'PENDIENTE',
+        });
+      }
+      return map.get(key)!;
+    };
+
+    inscripciones.forEach((ins) => {
+      const entry = ensureEntry(ins.cedula, ins.nombreApellidos, ins.sedeId);
+      entry.inscripcion = ins;
+      entry.nombre = ins.nombreApellidos || entry.nombre;
+      entry.sedeId = ins.sedeId || entry.sedeId;
+      entry.rolBrigada = ins.rolBrigada || entry.rolBrigada;
+      entry.celular = ins.celular || ins.numeroCelularFirma || entry.celular;
+      entry.grupoSanguineoRH = ins.grupoSanguineoRH || entry.grupoSanguineoRH;
+      entry.eps = ins.eps || entry.eps;
+      entry.arl = ins.arl || entry.arl;
+      entry.fechaIngresoBrigada = ins.fechaIngresoBrigada || entry.fechaIngresoBrigada;
+      entry.estadoBrigadista = ins.estado || 'ACTIVO';
+    });
+
+    hojas.forEach((hv) => {
+      const entry = ensureEntry(hv.cedula, hv.apellidosNombres, hv.sedeId);
+      entry.hojaVida = hv;
+      entry.nombre = hv.apellidosNombres || entry.nombre;
+      entry.sedeId = hv.sedeId || entry.sedeId;
+      entry.area = hv.areaTrabajo || entry.area;
+      entry.cargo = hv.cargoDesempenado || entry.cargo;
+      entry.rolBrigada = hv.rolBrigada || entry.rolBrigada;
+      entry.celular = hv.celularPersonal || hv.celularLaboral || entry.celular;
+      entry.grupoSanguineoRH = hv.grupoSanguineoRH || entry.grupoSanguineoRH;
+      entry.fotoBrigadista = hv.fotoBrigadista || entry.fotoBrigadista;
+      if (hv.aceptaCandidato === 'SI') entry.estadoAptitud = 'APTO';
+      else if (hv.aceptaCandidato === 'NO') entry.estadoAptitud = 'NO_APTO';
+    });
+
+    conceptos.forEach((con) => {
+      const entry = ensureEntry(con.cedula, con.nombreBrigadista, con.sedeId);
+      entry.concepto = con;
+      entry.nombre = con.nombreBrigadista || entry.nombre;
+      entry.sedeId = con.sedeId || entry.sedeId;
+      entry.area = con.area || entry.area;
+      entry.cargo = con.cargo || entry.cargo;
+      entry.rolBrigada = con.rolBrigada || entry.rolBrigada;
+      entry.estadoAptitud =
+        con.aceptaCandidato === 'SI'
+          ? 'APTO'
+          : con.aceptaCandidato === 'NO'
+          ? 'NO_APTO'
+          : con.estadoAptitud || 'PENDIENTE';
+    });
+
+    return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
   },
 
   batchUpdate(fn: () => void) {

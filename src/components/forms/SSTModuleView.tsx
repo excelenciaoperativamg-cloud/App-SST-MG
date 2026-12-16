@@ -29,6 +29,7 @@ import { EmergencySheetData, EmergencySheetRow } from '../../types/emergency';
 import { DynamicSSTFormModal } from './DynamicSSTFormModal';
 import { EmergencyDriveConnectionModal } from '../emergency/EmergencyDriveConnectionModal';
 import { EmergencySheetFormModal } from '../emergency/EmergencySheetFormModal';
+import { BrigadaWorkspaceView } from '../emergency/brigada/BrigadaWorkspaceView';
 import { AppsScriptConnectionModal } from '../epp/AppsScriptConnectionModal';
 import {
   isExtintoresSheetName,
@@ -733,12 +734,13 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                 ? emergencySection === 'inspecciones'
                   ? 'Formularios de inspección de equipos, botiquines e infraestructura de emergencias.'
                   : emergencySection === 'brigada'
-                  ? 'Conformación, capacitación, dotación y simulacros de la Brigada de Emergencias.'
+                  ? 'Listado de brigadistas, acta de inscripción con PDF oficial, hoja de vida y concepto de aptitud.'
                   : 'Comité Operativo de Emergencias (COE), estructura de comando y protocolos por sede.'
                 : currentModule.descripcion}
             </p>
           </div>
 
+          {(!isEmergencyModule || emergencySection === 'inspecciones') && (
           <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
             {canEdit() && (
               <button
@@ -771,7 +773,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
               </button>
             )}
 
-            {canEdit() && (!isEmergencyModule || emergencySection === 'inspecciones') && (
+            {canEdit() && (
               <button
                 type="button"
                 onClick={() => handleCreateNew(activeTab)}
@@ -782,6 +784,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
               </button>
             )}
           </div>
+          )}
         </div>
       </div>
 
@@ -837,8 +840,11 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
         </div>
       )}
 
-      {/* Brigada & COE Active Under-Construction Panels */}
-      {isEmergencyModule && (emergencySection === 'brigada' || emergencySection === 'coe') && (
+      {/* Brigada Operativa */}
+      {isEmergencyModule && emergencySection === 'brigada' && <BrigadaWorkspaceView />}
+
+      {/* COE Active Under-Construction Panel */}
+      {isEmergencyModule && emergencySection === 'coe' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 shadow-xs text-center space-y-5 animate-in fade-in duration-200">
           <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
             <Wrench className="w-8 h-8" />
@@ -857,48 +863,28 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
 
           <div className="max-w-xl mx-auto space-y-2">
             <h2 className="text-xl font-black text-[#0A2958]">
-              {emergencySection === 'brigada'
-                ? 'Brigada de Emergencias'
-                : 'COE — Comité Operativo de Emergencias'}
+              COE — Comité Operativo de Emergencias
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              {emergencySection === 'brigada'
-                ? 'Esta sección del Plan Emergencias se encuentra activa y en construcción para administrar la conformación de brigadistas por sede, capacitaciones, dotación e historial de simulacros.'
-                : 'Esta sección del Plan Emergencias se encuentra activa y en construcción para gestionar la estructura de comando por sede, cadena de llamadas, Procedimientos Operativos Normalizados (PON) y actas de activación.'}
+              Esta sección del Plan Emergencias se encuentra activa y en construcción para gestionar la estructura de comando por sede, cadena de llamadas, Procedimientos Operativos Normalizados (PON) y actas de activación.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl mx-auto text-left">
-            {(emergencySection === 'brigada'
-              ? [
-                  {
-                    title: 'Conformación por Sede',
-                    desc: 'Registro de brigadistas activos vinculados al Maestro de Personal.',
-                  },
-                  {
-                    title: 'Capacitación y Entrenamiento',
-                    desc: 'Control de asistencia a prácticas contra incendio, evacuación y primeros auxilios.',
-                  },
-                  {
-                    title: 'Simulacros y Dotación',
-                    desc: 'Evaluación de tiempos de respuesta, actas y equipamiento asignado.',
-                  },
-                ]
-              : [
-                  {
-                    title: 'Estructura de Comando',
-                    desc: 'Roles de coordinación general, logística, comunicaciones y seguridad por sede.',
-                  },
-                  {
-                    title: 'Cadena de Llamadas y PON',
-                    desc: 'Directorio de contacto interno, entidades de socorro y protocolos por amenaza.',
-                  },
-                  {
-                    title: 'Actas y Activaciones',
-                    desc: 'Trazabilidad de reuniones del comité y seguimiento a planes de acción.',
-                  },
-                ]
-            ).map((card) => (
+            {[
+              {
+                title: 'Estructura de Comando',
+                desc: 'Roles de coordinación general, logística, comunicaciones y seguridad por sede.',
+              },
+              {
+                title: 'Cadena de Llamadas y PON',
+                desc: 'Directorio de contacto interno, entidades de socorro y protocolos por amenaza.',
+              },
+              {
+                title: 'Actas y Activaciones',
+                desc: 'Trazabilidad de reuniones del comité y seguimiento a planes de acción.',
+              },
+            ].map((card) => (
               <div
                 key={card.title}
                 className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1"

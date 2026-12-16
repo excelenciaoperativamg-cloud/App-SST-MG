@@ -194,7 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           label: 'Brigada',
                           hint: 'Brigada de emergencias',
                           icon: ShieldAlert,
-                          statusLabel: 'En construcción',
+                          statusLabel: 'Activo',
                         },
                         {
                           key: 'coe' as const,
@@ -239,7 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             className={`text-[10px] shrink-0 whitespace-nowrap ${
                               isSubActive
                                 ? 'text-white/90 font-semibold'
-                                : item.key === 'inspecciones'
+                                : item.statusLabel === 'Activo'
                                 ? 'text-emerald-300 font-semibold'
                                 : 'text-amber-300/90'
                             }`}
