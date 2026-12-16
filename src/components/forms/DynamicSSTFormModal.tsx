@@ -18,6 +18,7 @@ import { CHECKLIST_STANDARDS } from '../../config/checklistStandards';
 import { CATALOGO_AREAS } from '../../types/epp';
 import { storageService } from '../../services/storageService';
 import { googleDriveService } from '../../services/googleDriveService';
+import { offlineSyncService } from '../../services/offlineSyncService';
 import { SSTRecord, SSTRecordStatus, EvidenciaArchivo } from '../../types';
 import { EmergencyResponsableSST } from '../../types/emergency';
 import {
@@ -399,27 +400,44 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     try {
       saveRecord(newRecord);
       const isDriveReady = googleDriveService.isConnectedAutomatically();
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       onSaved(
         newRecord,
         isDriveReady
           ? {
               success: true,
-              message: `Registro guardado en "${currentSub.nombre}". Enviando a Google Drive...`,
+              message: isOffline
+                ? `Registro guardado en caché local en "${currentSub.nombre}" (sin internet). Se enviará a Drive al volver la red.`
+                : `Registro guardado en "${currentSub.nombre}". Enviando a Google Drive...`,
             }
           : undefined
       );
       onClose();
 
       if (isDriveReady) {
+        if (isOffline) {
+          offlineSyncService.enqueueSSTRecord(newRecord);
+          return;
+        }
         googleDriveService
           .saveSSTRecordToDrive(newRecord)
           .then((driveResult) => {
-            onSaved(newRecord, driveResult);
+            if (!driveResult.success) {
+              offlineSyncService.enqueueSSTRecord(newRecord);
+            }
+            onSaved(newRecord, driveResult.success
+              ? driveResult
+              : {
+                  success: true,
+                  message: `Guardado en caché local. Se reintentará sincronizar con Drive al tener conexión.`,
+                }
+            );
           })
-          .catch((err: any) => {
+          .catch(() => {
+            offlineSyncService.enqueueSSTRecord(newRecord);
             onSaved(newRecord, {
-              success: false,
-              message: `Guardado localmente. Error al enviar a Drive: ${err?.message || 'Error de red'}`,
+              success: true,
+              message: `Guardado en caché local (sin conexión). Se enviará a Drive al restablecer la red.`,
             });
           });
       }

@@ -22,6 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 import { storageService } from '../../services/storageService';
 import { googleDriveService } from '../../services/googleDriveService';
+import { offlineSyncService } from '../../services/offlineSyncService';
 import { CATALOGO_AREAS, getAnioFecha, getMesEspanol } from '../../types/epp';
 import { SignaturePad } from '../common/SignaturePad';
 import {
@@ -688,10 +689,13 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       storageService.upsertEmergencySheetRow(sheet.sheetName, rowPayload, auditUser);
       const isDriveConfigured = googleDriveService.isEmergencyDriveConfigured();
 
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       if (onSaved) {
         onSaved(
           isDriveConfigured
-            ? `Registro guardado en "${sheet.sheetName}". Enviando a Google Drive...`
+            ? isOffline
+              ? `Registro guardado en caché local en "${sheet.sheetName}" (sin internet). Se enviará a Drive al volver la red.`
+              : `Registro guardado en "${sheet.sheetName}". Enviando a Google Drive...`
             : `Registro guardado localmente en "${sheet.sheetName}".`,
           'success'
         );
@@ -700,6 +704,10 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
 
       if (isDriveConfigured) {
         const targetSheetName = sheet.sheetName;
+        if (isOffline) {
+          offlineSyncService.enqueueEmergencyRow(targetSheetName, rowPayload);
+          return;
+        }
         googleDriveService
           .saveEmergencyRowToDrive(targetSheetName, rowPayload)
           .then((remoteRes) => {
@@ -713,13 +721,18 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
               }
               onSaved?.(remoteRes.message, 'success');
             } else {
-              onSaved?.(remoteRes.message, 'error');
+              offlineSyncService.enqueueEmergencyRow(targetSheetName, rowPayload);
+              onSaved?.(
+                `Guardado en caché local. Se reintentará enviar a Drive automáticamente.`,
+                'success'
+              );
             }
           })
-          .catch((err: any) => {
+          .catch(() => {
+            offlineSyncService.enqueueEmergencyRow(targetSheetName, rowPayload);
             onSaved?.(
-              `Guardado localmente. Error al enviar a Drive: ${err?.message || 'Error de red'}`,
-              'error'
+              `Guardado en caché local (sin conexión). Se enviará a Drive al restablecer la red.`,
+              'success'
             );
           });
       }

@@ -14,7 +14,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 import { ROLES, INITIAL_SEDES } from '../../config/constants';
 import { googleDriveService } from '../../services/googleDriveService';
+import { offlineSyncService } from '../../services/offlineSyncService';
 import { MGLogo } from '../common/MGLogo';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -78,16 +80,21 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         )}
       </div>
 
-      {/* Right: Refresh, User Profile, Role Badge */}
-      <div className="flex items-center gap-3 sm:gap-4">
+      {/* Right: Install, Refresh, User Profile, Role Badge */}
+      <div className="flex items-center gap-2 sm:gap-3">
+        <PWAInstallButton variant="header" />
+
         {/* Refresh button */}
         <button
           onClick={async () => {
             refreshData();
-            if (googleDriveService.isConnectedAutomatically() && !isSyncing) {
+            if (navigator.onLine && !isSyncing) {
               setIsSyncing(true);
               try {
-                await googleDriveService.syncAllFormsFromDrive({ force: true });
+                await offlineSyncService.flushQueue();
+                if (googleDriveService.isConnectedAutomatically()) {
+                  await googleDriveService.syncAllFormsFromDrive({ force: true });
+                }
                 refreshData();
               } finally {
                 setIsSyncing(false);

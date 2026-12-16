@@ -12,6 +12,8 @@ import { PESVModuleView } from './components/pesv/PESVModuleView';
 import { PESVPublicView } from './components/pesv/PESVPublicView';
 import { Lock, Shield, ArrowRight } from 'lucide-react';
 import { googleDriveService } from './services/googleDriveService';
+import { offlineSyncService } from './services/offlineSyncService';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 
 function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
   return (
@@ -89,15 +91,24 @@ function MainApp() {
     };
 
     const startupTimer = setTimeout(() => {
+      if (navigator.onLine) {
+        offlineSyncService.flushQueue().catch(() => {});
+      }
       runAutoSync(true);
     }, 250);
+    const handleOnlineReconnect = () => {
+      offlineSyncService.flushQueue().catch(() => {});
+      runAutoSync(false);
+    };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', handleOnlineReconnect);
     window.addEventListener('mg-sst-apps-script-updated', onForcedSync);
     window.addEventListener('mg-sst-emergency-script-updated', onForcedSync);
     window.addEventListener('mg-sst-pesv-drive-updated', onForcedSync);
     return () => {
       clearTimeout(startupTimer);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', handleOnlineReconnect);
       window.removeEventListener('mg-sst-apps-script-updated', onForcedSync);
       window.removeEventListener('mg-sst-emergency-script-updated', onForcedSync);
       window.removeEventListener('mg-sst-pesv-drive-updated', onForcedSync);
@@ -199,6 +210,7 @@ function MainApp() {
           </div>
         </main>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

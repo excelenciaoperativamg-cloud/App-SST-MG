@@ -10,6 +10,8 @@ import {
 import {
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   Firestore,
   doc,
   getDocFromServer,
@@ -100,7 +102,12 @@ if (isFirebaseConfigured) {
       try {
         db = initializeFirestore(
           app,
-          { experimentalForceLongPolling: true },
+          {
+            experimentalForceLongPolling: true,
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          },
           dbId
         );
       } catch {

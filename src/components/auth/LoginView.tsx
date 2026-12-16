@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { MGLogo } from '../common/MGLogo';
+import { PWAInstallButton } from '../common/PWAInstallButton';
+import { OfflineIndicator } from '../common/OfflineIndicator';
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
@@ -164,7 +166,7 @@ export const LoginView: React.FC = () => {
               </div>
 
               {/* Submit Button */}
-              <div className="pt-2">
+              <div className="pt-2 space-y-2.5">
                 <button
                   type="submit"
                   disabled={isLoading}
@@ -173,6 +175,8 @@ export const LoginView: React.FC = () => {
                   <span>{isLoading ? 'Verificando...' : 'Ingresar'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
+
+                <PWAInstallButton variant="login" />
               </div>
             </form>
           </div>
@@ -184,6 +188,7 @@ export const LoginView: React.FC = () => {
           </div>
         </div>
       </div>
+      <OfflineIndicator />
     </div>
   );
 };

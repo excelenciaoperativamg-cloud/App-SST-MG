@@ -20,6 +20,7 @@ import { EntregaEPPMGRecord, formatCOP } from '../../types/epp';
 import { storageService } from '../../services/storageService';
 import { exportService } from '../../services/exportService';
 import { googleDriveService } from '../../services/googleDriveService';
+import { offlineSyncService } from '../../services/offlineSyncService';
 import { useAuth } from '../../context/AuthContext';
 import { EPPDeliveryFormModal } from './EPPDeliveryFormModal';
 import { AppsScriptConnectionModal } from './AppsScriptConnectionModal';
@@ -241,6 +242,17 @@ export const EPPDeliveryModuleView: React.FC = () => {
     }
 
     if (googleDriveService.isConnectedAutomatically()) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        records.forEach((rec) => offlineSyncService.enqueueEppDelivery(rec));
+        showNotification(
+          'success',
+          count > 1
+            ? `${count} registros de ${workerName} guardados en caché local (sin internet). Se enviarán a Drive al volver la red.`
+            : `Registro de ${workerName} guardado en caché local (sin internet). Se enviará a Drive al volver la red.`
+        );
+        return;
+      }
+
       showNotification(
         'success',
         count > 1
@@ -250,6 +262,7 @@ export const EPPDeliveryModuleView: React.FC = () => {
 
       (async () => {
         let successCount = 0;
+        let queuedOffline = 0;
         let lastErrorMessage = '';
 
         for (const rec of records) {
@@ -259,9 +272,13 @@ export const EPPDeliveryModuleView: React.FC = () => {
               successCount += 1;
             } else {
               lastErrorMessage = res.message;
+              offlineSyncService.enqueueEppDelivery(rec);
+              queuedOffline += 1;
             }
           } catch (err: any) {
             lastErrorMessage = err?.message || 'Error de red';
+            offlineSyncService.enqueueEppDelivery(rec);
+            queuedOffline += 1;
           }
         }
 
@@ -271,6 +288,11 @@ export const EPPDeliveryModuleView: React.FC = () => {
             count > 1
               ? `${count} registros de ${workerName} guardados y sincronizados en Entrega Epp´s MG (Drive).`
               : `Registro de ${workerName} guardado y sincronizado en Entrega Epp´s MG (Drive).`
+          );
+        } else if (queuedOffline > 0) {
+          showNotification(
+            'success',
+            `Guardado en caché local. ${queuedOffline} registro(s) en cola para sincronizar con Drive al restablecer red.`
           );
         } else if (successCount > 0) {
           showNotification(
