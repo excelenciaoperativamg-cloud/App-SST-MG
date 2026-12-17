@@ -30,6 +30,7 @@ import { DynamicSSTFormModal } from './DynamicSSTFormModal';
 import { EmergencyDriveConnectionModal } from '../emergency/EmergencyDriveConnectionModal';
 import { EmergencySheetFormModal } from '../emergency/EmergencySheetFormModal';
 import { BrigadaWorkspaceView } from '../emergency/brigada/BrigadaWorkspaceView';
+import { LideresEvacuacionView } from '../emergency/LideresEvacuacionView';
 import { AppsScriptConnectionModal } from '../epp/AppsScriptConnectionModal';
 import {
   isExtintoresSheetName,
@@ -48,8 +49,8 @@ interface SSTModuleViewProps {
   moduleId: string;
   activeSubMenuId?: string;
   onSelectSubMenu: (subId: string) => void;
-  emergencySection?: 'inspecciones' | 'brigada' | 'coe';
-  onSelectEmergencySection?: (section: 'inspecciones' | 'brigada' | 'coe') => void;
+  emergencySection?: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
+  onSelectEmergencySection?: (section: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion') => void;
 }
 
 const EMERGENCY_MODULE_ID = 'd19d30b0';
@@ -122,10 +123,10 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
       ? activeSiteId || 'TODAS'
       : user?.siteId || 'TODAS';
   const [selectedEstado, setSelectedEstado] = useState<string>('TODOS');
-  const [internalEmergencySection, setInternalEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
+  const [internalEmergencySection, setInternalEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const emergencySection = controlledEmergencySection ?? internalEmergencySection;
   const setEmergencySection = useCallback(
-    (section: 'inspecciones' | 'brigada' | 'coe') => {
+    (section: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion') => {
       if (onSelectEmergencySection) {
         onSelectEmergencySection(section);
       } else {
@@ -725,7 +726,9 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                       ? 'Inspecciones'
                       : emergencySection === 'brigada'
                       ? 'Brigada'
-                      : 'COE'
+                      : emergencySection === 'coe'
+                      ? 'COE'
+                      : 'Lideres Evacuación'
                   }`
                 : currentModule.nombre}
             </h1>
@@ -734,8 +737,10 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                 ? emergencySection === 'inspecciones'
                   ? 'Formularios de inspección de equipos, botiquines e infraestructura de emergencias.'
                   : emergencySection === 'brigada'
-                  ? 'Listado de brigadistas, acta de inscripción con PDF oficial, hoja de vida y concepto de aptitud.'
-                  : 'Comité Operativo de Emergencias (COE), estructura de comando y protocolos por sede.'
+                  ? 'Listado de brigadistas, acta de inscripción con PDF oficial, hoja de vida, entrega de botiquín e incentivo y concepto de aptitud.'
+                  : emergencySection === 'coe'
+                  ? 'Comité Operativo de Emergencias (COE), estructura de comando y protocolos por sede.'
+                  : 'Líderes de Evacuación por sede, rutas de evacuación, puntos de encuentro y conteo de personal.'
                 : currentModule.descripcion}
             </p>
           </div>
@@ -906,6 +911,16 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Lideres Evacuación */}
+      {isEmergencyModule && emergencySection === 'lideres_evacuacion' && (
+        <LideresEvacuacionView
+          selectedSede={selectedSede}
+          inspectionsCount={moduleTabs.length}
+          onGoToBrigada={() => setEmergencySection('brigada')}
+          onGoToInspecciones={() => setEmergencySection('inspecciones')}
+        />
       )}
 
       {/* Compact Inspection Form Dropdown Selector */}

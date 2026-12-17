@@ -6,6 +6,7 @@ import {
   BrigadaHojaVida,
   BrigadaConceptoAptitud,
   BrigadistaConsolidado,
+  BrigadaBotiquinIncentivo,
 } from '../types/brigada';
 
 const LOGO_URL = '/assets/aistudio/logo_639f00ab.png';
@@ -882,6 +883,161 @@ export const brigadaPdfService = {
       { wch: 22 },
       { wch: 18 },
       { wch: 16 },
+    ];
+    XLSX.writeFile(wb, `${fileName}_${new Date().toISOString().split('T')[0]}.xlsx`);
+  },
+
+  /**
+   * Genera el PDF oficial de ENTREGA DE BOTIQUIN E INCENTIVO (formato horizontal)
+   */
+  async generateBotiquinIncentivoPdf(
+    records: BrigadaBotiquinIncentivo[],
+    sedeLabel = 'Todas las Sedes'
+  ): Promise<GeneratedPdfResult> {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const logoDataUrl = await loadImageAsDataUrl(LOGO_URL);
+
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.3);
+    doc.rect(10, 8, pageW - 20, 20);
+    doc.line(52, 8, 52, 28);
+    if (logoDataUrl) {
+      safeAddImage(doc, logoDataUrl, 13, 10, 36, 15);
+    }
+
+    doc.setFillColor(0, 112, 192);
+    doc.rect(52, 8, pageW - 62, 20, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('ENTREGA DE BOTIQUIN E INCENTIVO', 52 + (pageW - 62) / 2, 17, {
+      align: 'center',
+    });
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `MG CONSULTORES S.A.S. — SG-SST · Sede: ${sedeLabel} · Fecha: ${new Date().toLocaleDateString('es-CO')}`,
+      52 + (pageW - 62) / 2,
+      23.5,
+      { align: 'center' }
+    );
+
+    const bodyRows = records.map((r, idx) => [
+      String(r.numeroItem || idx + 1),
+      r.nombresApellidos,
+      r.area,
+      r.estadoBotiquin,
+      r.tapabocas,
+      r.monogafas,
+      r.guantesVaqueta,
+      r.guanteQuirurgico,
+      r.silbato,
+      r.libreta,
+    ]);
+
+    autoTable(doc, {
+      startY: 31,
+      margin: { left: 10, right: 10 },
+      head: [
+        [
+          'N°',
+          'NOMBRES Y APELLIDOS',
+          'AREA',
+          'ESTADO DEL BOTIQUIN',
+          'TAPABOCAS',
+          'MONOGAFAS',
+          'GUANTES DE VAQUETA',
+          'GUANTE QUIRURGICO',
+          'SILBATO',
+          'LIBRETA',
+        ],
+      ],
+      body:
+        bodyRows.length > 0
+          ? bodyRows
+          : [['-', 'Sin registros en esta selección', '-', '-', '-', '-', '-', '-', '-', '-']],
+      theme: 'grid',
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        fontSize: 7.5,
+        halign: 'center',
+        valign: 'middle',
+        lineColor: [30, 41, 59],
+        lineWidth: 0.25,
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.5,
+        textColor: [15, 23, 42],
+        lineColor: [148, 163, 184],
+        lineWidth: 0.2,
+        halign: 'center',
+        valign: 'middle',
+      },
+      columnStyles: {
+        0: { cellWidth: 11, fontStyle: 'bold' },
+        1: { cellWidth: 50, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 28, halign: 'left' },
+        3: { cellWidth: 32 },
+        4: { cellWidth: 24 },
+        5: { cellWidth: 24 },
+        6: { cellWidth: 32 },
+        7: { cellWidth: 32 },
+        8: { cellWidth: 22 },
+        9: { cellWidth: 22 },
+      },
+    });
+
+    return finalizePdfResult(
+      doc,
+      `Entrega_Botiquin_Incentivo_${new Date().toISOString().split('T')[0]}.pdf`,
+      'Entrega de Botiquín e Incentivo'
+    );
+  },
+
+  /**
+   * Exporta registros de Entrega de Botiquín e Incentivo a Excel (.xlsx)
+   */
+  exportBotiquinIncentivoToExcel(
+    records: BrigadaBotiquinIncentivo[],
+    fileName = 'Entrega_Botiquin_Incentivo_MG_SST'
+  ) {
+    const formatted = records.map((r, idx) => ({
+      'N°': r.numeroItem || idx + 1,
+      'NOMBRES Y APELLIDOS': r.nombresApellidos,
+      'AREA': r.area,
+      'ESTADO DEL BOTIQUIN': r.estadoBotiquin,
+      'TAPABOCAS': r.tapabocas,
+      'MONOGAFAS': r.monogafas,
+      'GUANTES DE VAQUETA': r.guantesVaqueta,
+      'GUANTE QUIRURGICO': r.guanteQuirurgico,
+      'SILBATO': r.silbato,
+      'LIBRETA': r.libreta,
+      'Sede': r.sedeId,
+      'Fecha Entrega': r.fechaEntrega || '',
+      'Observaciones': r.observaciones || '',
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(formatted);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Botiquin_Incentivo');
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 30 },
+      { wch: 20 },
+      { wch: 22 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 10 },
+      { wch: 14 },
+      { wch: 28 },
     ];
     XLSX.writeFile(wb, `${fileName}_${new Date().toISOString().split('T')[0]}.xlsx`);
   },

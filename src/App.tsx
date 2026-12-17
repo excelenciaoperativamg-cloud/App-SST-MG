@@ -50,7 +50,7 @@ function MainApp() {
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
   const [activeView, setActiveView] = useState('dashboard_sst');
-  const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe'>('inspecciones');
+  const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
 
   // Show the navigation menu first when opening or logging in on mobile
@@ -133,7 +133,7 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
-  const handleSelectEmergencySection = (section: 'inspecciones' | 'brigada' | 'coe') => {
+  const handleSelectEmergencySection = (section: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion') => {
     setActiveView('emergencias');
     setActiveEmergencySection(section);
     setSidebarOpen(false);

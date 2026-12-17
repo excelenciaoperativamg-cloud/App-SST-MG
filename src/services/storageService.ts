@@ -32,6 +32,7 @@ import {
   BrigadaConceptoAptitud,
   BrigadistaConsolidado,
   BrigadaConceptoEstado,
+  BrigadaBotiquinIncentivo,
 } from '../types/brigada';
 import {
   INITIAL_SEDES,
@@ -60,6 +61,7 @@ const KEYS = {
   BRIGADA_INSCRIPCIONES: 'mg_sst_brigada_inscripciones_v1',
   BRIGADA_HOJAS_VIDA: 'mg_sst_brigada_hojas_vida_v1',
   BRIGADA_CONCEPTOS: 'mg_sst_brigada_conceptos_v1',
+  BRIGADA_BOTIQUIN_INCENTIVO: 'mg_sst_brigada_botiquin_incentivo_v1',
   SST_RESPONSABLES: 'mg_sst_responsables_sst_v1',
   PLANES_ACCION: 'mg_sst_planes_accion_v1',
 };
@@ -2676,6 +2678,75 @@ export const storageService = {
     });
 
     return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  },
+
+  getBrigadaBotiquinIncentivos(sedeId?: string): BrigadaBotiquinIncentivo[] {
+    try {
+      const stored = localStorage.getItem(KEYS.BRIGADA_BOTIQUIN_INCENTIVO);
+      const list: BrigadaBotiquinIncentivo[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      const sorted = [...list].sort((a, b) => (a.numeroItem || 0) - (b.numeroItem || 0));
+      if (!sedeId || sedeId === 'TODAS') return sorted;
+      return sorted.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === sedeId.trim().toUpperCase()
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveBrigadaBotiquinIncentivo(
+    item: BrigadaBotiquinIncentivo,
+    auditUser: { email: string; name: string }
+  ): BrigadaBotiquinIncentivo {
+    const list = this.getBrigadaBotiquinIncentivos();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const maxNum = list.reduce((max, x) => Math.max(max, Number(x.numeroItem) || 0), 0);
+    const toSave: BrigadaBotiquinIncentivo = {
+      ...item,
+      numeroItem: Number(item.numeroItem) > 0 ? Number(item.numeroItem) : maxNum + 1,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [...list, toSave]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.BRIGADA_BOTIQUIN_INCENTIVO, JSON.stringify(updated));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Brigada - Entrega de Botiquín e Incentivo',
+      toSave.id,
+      `Entrega de botiquín e incentivo registrada para ${toSave.nombresApellidos} (N° ${toSave.numeroItem})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteBrigadaBotiquinIncentivo(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getBrigadaBotiquinIncentivos();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.BRIGADA_BOTIQUIN_INCENTIVO, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Brigada - Entrega de Botiquín e Incentivo',
+      id,
+      `Eliminación de entrega de botiquín e incentivo de ${target.nombresApellidos} (N° ${target.numeroItem})`
+    );
+    this.notify();
+    return true;
   },
 
   batchUpdate(fn: () => void) {

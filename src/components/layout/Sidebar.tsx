@@ -13,12 +13,13 @@ import {
   ClipboardCheck,
   ShieldAlert,
   Radio,
+  Navigation,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 
-type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe';
+type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -162,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="text-left min-w-0">
                       <div className="leading-tight">Plan Emergencias</div>
                       <div className="text-[11px] opacity-90 font-normal truncate">
-                        Inspecciones, Brigada y COE
+                        Inspecciones, Brigada, COE y Líderes
                       </div>
                     </div>
                   </div>
@@ -202,6 +203,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           hint: 'Comité Operativo',
                           icon: Radio,
                           statusLabel: 'En construcción',
+                        },
+                        {
+                          key: 'lideres_evacuacion' as const,
+                          label: 'Lideres Evacuación',
+                          hint: 'Rutas y conteo por sede',
+                          icon: Navigation,
+                          statusLabel: 'Activo',
                         },
                       ] as const
                     ).map((item) => {

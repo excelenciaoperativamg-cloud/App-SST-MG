@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   AlertTriangle,
   Eye,
+  PackageCheck,
 } from 'lucide-react';
 import {
   BrigadaSubTab,
@@ -23,6 +24,7 @@ import {
   BrigadaHojaVida,
   BrigadaConceptoAptitud,
   BrigadaConceptoEstado,
+  BrigadaBotiquinIncentivo,
 } from '../../../types/brigada';
 import { useAuth } from '../../../context/AuthContext';
 import { useSST } from '../../../context/SSTContext';
@@ -31,6 +33,7 @@ import { brigadaPdfService, GeneratedPdfResult } from '../../../services/brigada
 import { BrigadaInscripcionModal } from './BrigadaInscripcionModal';
 import { BrigadaHojaVidaModal } from './BrigadaHojaVidaModal';
 import { BrigadaConceptoModal } from './BrigadaConceptoModal';
+import { BrigadaBotiquinIncentivoModal } from './BrigadaBotiquinIncentivoModal';
 import { BrigadaPdfPreviewModal } from './BrigadaPdfPreviewModal';
 
 const SUB_TABS: Array<{
@@ -56,6 +59,12 @@ const SUB_TABS: Array<{
     label: 'Hoja de Vida Brigada',
     shortDesc: 'Perfil y capacitaciones',
     icon: FileUser,
+  },
+  {
+    id: 'botiquin_incentivo',
+    label: 'Botiquín e Incentivo',
+    shortDesc: 'Entrega dotación brigada',
+    icon: PackageCheck,
   },
   {
     id: 'concepto',
@@ -87,6 +96,9 @@ export const BrigadaWorkspaceView: React.FC = () => {
   const [conceptos, setConceptos] = useState<BrigadaConceptoAptitud[]>(() =>
     storageService.getBrigadaConceptos()
   );
+  const [botiquinIncentivos, setBotiquinIncentivos] = useState<BrigadaBotiquinIncentivo[]>(() =>
+    storageService.getBrigadaBotiquinIncentivos()
+  );
 
   // Modals
   const [isInscripcionOpen, setIsInscripcionOpen] = useState(false);
@@ -96,6 +108,9 @@ export const BrigadaWorkspaceView: React.FC = () => {
   const [hojaVidaToEdit, setHojaVidaToEdit] = useState<BrigadaHojaVida | null>(null);
   const [hojaVidaPrefillCedula, setHojaVidaPrefillCedula] = useState<string | undefined>(undefined);
 
+  const [isBotiquinModalOpen, setIsBotiquinModalOpen] = useState(false);
+  const [botiquinToEdit, setBotiquinToEdit] = useState<BrigadaBotiquinIncentivo | null>(null);
+
   const [isConceptoOpen, setIsConceptoOpen] = useState(false);
   const [conceptoToEdit, setConceptoToEdit] = useState<BrigadaConceptoAptitud | null>(null);
   const [conceptoPrefillCedula, setConceptoPrefillCedula] = useState<string | undefined>(undefined);
@@ -103,7 +118,7 @@ export const BrigadaWorkspaceView: React.FC = () => {
   const [pdfPreview, setPdfPreview] = useState<GeneratedPdfResult | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
-    kind: 'inscripcion' | 'hoja_vida' | 'concepto';
+    kind: 'inscripcion' | 'hoja_vida' | 'botiquin_incentivo' | 'concepto';
     id: string;
     label: string;
   } | null>(null);
@@ -122,6 +137,7 @@ export const BrigadaWorkspaceView: React.FC = () => {
       setInscripciones(storageService.getBrigadaInscripciones());
       setHojasVida(storageService.getBrigadaHojasVida());
       setConceptos(storageService.getBrigadaConceptos());
+      setBotiquinIncentivos(storageService.getBrigadaBotiquinIncentivos());
     };
     window.addEventListener('mg-sst-data-change', refresh);
     return () => window.removeEventListener('mg-sst-data-change', refresh);
@@ -213,6 +229,27 @@ export const BrigadaWorkspaceView: React.FC = () => {
     });
   }, [conceptos, effectiveSede, aptitudFilter, search]);
 
+  const filteredBotiquinIncentivos = useMemo(() => {
+    return botiquinIncentivos.filter((item) => {
+      if (
+        effectiveSede !== 'TODAS' &&
+        String(item.sedeId).toUpperCase() !== effectiveSede.toUpperCase()
+      ) {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        return (
+          item.nombresApellidos.toLowerCase().includes(q) ||
+          item.area.toLowerCase().includes(q) ||
+          item.estadoBotiquin.toLowerCase().includes(q) ||
+          String(item.numeroItem).includes(q)
+        );
+      }
+      return true;
+    });
+  }, [botiquinIncentivos, effectiveSede, search]);
+
   const stats = useMemo(() => {
     const base = storageService.getBrigadaConsolidado(
       effectiveSede !== 'TODAS' ? effectiveSede : undefined
@@ -251,6 +288,8 @@ export const BrigadaWorkspaceView: React.FC = () => {
       storageService.deleteBrigadaInscripcion(deleteTarget.id, auditUser);
     } else if (deleteTarget.kind === 'hoja_vida') {
       storageService.deleteBrigadaHojaVida(deleteTarget.id, auditUser);
+    } else if (deleteTarget.kind === 'botiquin_incentivo') {
+      storageService.deleteBrigadaBotiquinIncentivo(deleteTarget.id, auditUser);
     } else {
       storageService.deleteBrigadaConcepto(deleteTarget.id, auditUser);
     }
@@ -356,6 +395,17 @@ export const BrigadaWorkspaceView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setBotiquinToEdit(null);
+                  setIsBotiquinModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0070C0] hover:bg-[#0A2958] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+              >
+                <PackageCheck className="w-3.5 h-3.5" />
+                <span>Botiquín e Incentivo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setConceptoToEdit(null);
                   setConceptoPrefillCedula(undefined);
                   setIsConceptoOpen(true);
@@ -369,8 +419,8 @@ export const BrigadaWorkspaceView: React.FC = () => {
           )}
         </div>
 
-        {/* 4 Tabs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {/* 5 Tabs */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
           {SUB_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -381,6 +431,8 @@ export const BrigadaWorkspaceView: React.FC = () => {
                 ? filteredInscripciones.length
                 : tab.id === 'hoja_vida'
                 ? filteredHojasVida.length
+                : tab.id === 'botiquin_incentivo'
+                ? filteredBotiquinIncentivos.length
                 : filteredConceptos.length;
 
             return (
@@ -498,6 +550,35 @@ export const BrigadaWorkspaceView: React.FC = () => {
             <Download className="w-4 h-4" />
             <span>Excel</span>
           </button>
+        )}
+
+        {activeTab === 'botiquin_incentivo' && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const pdf = await brigadaPdfService.generateBotiquinIncentivoPdf(
+                  filteredBotiquinIncentivos,
+                  effectiveSede
+                );
+                setPdfPreview(pdf);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 px-3.5 py-2 text-xs font-bold text-[#0A2958] cursor-pointer"
+            >
+              <FileText className="w-4 h-4 text-[#E60000]" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                brigadaPdfService.exportBotiquinIncentivoToExcel(filteredBotiquinIncentivos)
+              }
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 text-xs font-bold text-emerald-800 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Excel</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -880,6 +961,134 @@ export const BrigadaWorkspaceView: React.FC = () => {
         </div>
       )}
 
+      {/* TAB 3B: ENTREGA DE BOTIQUIN E INCENTIVO */}
+      {activeTab === 'botiquin_incentivo' && (
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+          <div className="bg-[#0070C0] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs sm:text-sm font-black tracking-wide uppercase">
+              ENTREGA DE BOTIQUIN E INCENTIVO
+            </span>
+            {canEdit() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBotiquinToEdit(null);
+                  setIsBotiquinModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/30 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nueva Entrega</span>
+              </button>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-700">
+                <tr>
+                  <th className="px-3 py-3 text-center">N°</th>
+                  <th className="px-3 py-3">NOMBRES Y APELLIDOS</th>
+                  <th className="px-3 py-3">AREA</th>
+                  <th className="px-3 py-3">ESTADO DEL BOTIQUIN</th>
+                  <th className="px-3 py-3 text-center">TAPABOCAS</th>
+                  <th className="px-3 py-3 text-center">MONOGAFAS</th>
+                  <th className="px-3 py-3 text-center">GUANTES DE VAQUETA</th>
+                  <th className="px-3 py-3 text-center">GUANTE QUIRURGICO</th>
+                  <th className="px-3 py-3 text-center">SILBATO</th>
+                  <th className="px-3 py-3 text-center">LIBRETA</th>
+                  <th className="px-3 py-3 text-right">ACCIONES</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredBotiquinIncentivos.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="p-10 text-center text-slate-500">
+                      <PackageCheck className="w-10 h-10 mx-auto text-slate-300 mb-2" />
+                      <p className="font-bold text-slate-700">
+                        No hay registros de Entrega de Botiquín e Incentivo
+                      </p>
+                      <p className="text-xs mt-1">
+                        Haz clic en <strong>"Botiquín e Incentivo"</strong> o{' '}
+                        <strong>"Nueva Entrega"</strong> para diligenciar el formato.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredBotiquinIncentivos.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80">
+                      <td className="px-3 py-2.5 text-center font-black text-[#0A2958]">
+                        {item.numeroItem}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-bold text-[#0A2958]">{item.nombresApellidos}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {item.sedeId}
+                          {item.fechaEntrega ? ` · ${item.fechaEntrega}` : ''}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-700">{item.area}</td>
+                      <td className="px-3 py-2.5">
+                        <span className="inline-block rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-[#0A2958]">
+                          {item.estadoBotiquin}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.tapabocas}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.monogafas}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.guantesVaqueta}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.guanteQuirurgico}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.silbato}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                        {item.libreta}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+                        {canEdit() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBotiquinToEdit(item);
+                              setIsBotiquinModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Editar</span>
+                          </button>
+                        )}
+                        {canAdmin() && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                kind: 'botiquin_incentivo',
+                                id: item.id,
+                                label: `N° ${item.numeroItem} - ${item.nombresApellidos}`,
+                              })
+                            }
+                            className="inline-flex items-center rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* TAB 4: CONCEPTO DE APTITUD */}
       {activeTab === 'concepto' && (
         <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
@@ -1042,6 +1251,23 @@ export const BrigadaWorkspaceView: React.FC = () => {
           setBanner({
             type: 'success',
             message: `Concepto de aptitud (${saved.estadoAptitud === 'APTO' ? 'Apto' : saved.estadoAptitud === 'NO_APTO' ? 'No Apto' : 'Pendiente'}) actualizado para ${saved.nombreBrigadista}.`,
+          });
+        }}
+      />
+
+      <BrigadaBotiquinIncentivoModal
+        isOpen={isBotiquinModalOpen}
+        onClose={() => setIsBotiquinModalOpen(false)}
+        recordToEdit={botiquinToEdit}
+        nextNumeroItem={
+          botiquinIncentivos.reduce((max, x) => Math.max(max, Number(x.numeroItem) || 0), 0) + 1
+        }
+        onSaved={(saved) => {
+          setIsBotiquinModalOpen(false);
+          setActiveTab('botiquin_incentivo');
+          setBanner({
+            type: 'success',
+            message: `Entrega de botiquín e incentivo N° ${saved.numeroItem} guardada para ${saved.nombresApellidos}.`,
           });
         }}
       />

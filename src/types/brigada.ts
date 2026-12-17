@@ -6,7 +6,12 @@
  *  - CONCEPTO DE APTITUD MÉDICA
  */
 
-export type BrigadaSubTab = 'listado' | 'inscripcion' | 'hoja_vida' | 'concepto';
+export type BrigadaSubTab =
+  | 'listado'
+  | 'inscripcion'
+  | 'hoja_vida'
+  | 'botiquin_incentivo'
+  | 'concepto';
 
 export type BrigadaConceptoEstado = 'PENDIENTE' | 'APTO' | 'NO_APTO';
 
@@ -199,4 +204,25 @@ export interface BrigadistaConsolidado {
   hojaVida?: BrigadaHojaVida;
   concepto?: BrigadaConceptoAptitud;
   estadoAptitud: BrigadaConceptoEstado;
+}
+
+export interface BrigadaBotiquinIncentivo {
+  id: string;
+  numeroItem: number;
+  sedeId: string;
+  cedula?: string;
+  nombresApellidos: string;
+  area: string;
+  estadoBotiquin: string;
+  tapabocas: string;
+  monogafas: string;
+  guantesVaqueta: string;
+  guanteQuirurgico: string;
+  silbato: string;
+  libreta: string;
+  fechaEntrega?: string;
+  observaciones?: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
 }
