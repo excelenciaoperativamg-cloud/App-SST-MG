@@ -26,6 +26,7 @@ import { googleDriveService } from '../../services/googleDriveService';
 import { offlineSyncService } from '../../services/offlineSyncService';
 import { SSTRecord, SSTRecordStatus, EvidenciaArchivo } from '../../types';
 import { EmergencyResponsableSST } from '../../types/emergency';
+import { SignaturePad } from '../common/SignaturePad';
 import {
   addOneYearISO,
   calculateComplianceStats,
@@ -47,6 +48,12 @@ interface DynamicSSTFormModalProps {
 
 const EMERGENCY_MODULE_ID = 'd19d30b0';
 const EXTINTORES_SUBMENU_ID = 'sub-em-1';
+const SALIDA_EMERGENCIAS_SUBMENU_ID = 'sub-em-9';
+const BOTIQUIN_ALTURAS_SUBMENU_ID = 'sub-em-12';
+const BOTIQUIN_CASINO_PORTERIA_SUBMENU_ID = 'sub-em-13';
+const BOTIQUIN_MIPE_MIRFE_SUBMENU_ID = 'sub-em-15';
+const PUNTOS_ENCUENTRO_SUBMENU_ID = 'sub-em-16';
+const ALARMAS_EMERGENCIA_SUBMENU_ID = 'sub-em-17';
 
 export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   isOpen,
@@ -79,6 +86,18 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
   const [planAccionError, setPlanAccionError] = useState<string | null>(null);
   const [accionesPropuestas, setAccionesPropuestas] = useState<string>('');
   const [evidencias, setEvidencias] = useState<EvidenciaArchivo[]>([]);
+  const [fotoObligatoria, setFotoObligatoria] = useState<string>('');
+  const [foto1, setFoto1] = useState<string>('');
+  const [foto2, setFoto2] = useState<string>('');
+  const [requiereCambio, setRequiereCambio] = useState<'Sí' | 'No' | ''>('');
+  const [fotoEstadoBotiquin, setFotoEstadoBotiquin] = useState<string>('');
+  const [fotoDanoMayor, setFotoDanoMayor] = useState<string>('');
+  const [numeroAlarma, setNumeroAlarma] = useState<string>('');
+  const [observacionAdicional, setObservacionAdicional] = useState<string>('');
+  const [tipoBotiquin, setTipoBotiquin] = useState<string>('');
+  const [elementosMasUnidades, setElementosMasUnidades] = useState<string>('');
+  const [ausenciaElementos, setAusenciaElementos] = useState<string>('');
+  const [firmaInspeccion, setFirmaInspeccion] = useState<string>('');
   const [evaluacionChecklist, setEvaluacionChecklist] = useState<
     Record<string, 'Cumple' | 'No Cumple'>
   >({});
@@ -125,10 +144,30 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
 
   const isEmergencyModule = menuId === EMERGENCY_MODULE_ID;
   const isExtintores = isEmergencyModule && subMenuId === EXTINTORES_SUBMENU_ID;
+  const isSalidaEmergencias = isEmergencyModule && subMenuId === SALIDA_EMERGENCIAS_SUBMENU_ID;
+  const isBotiquinAlturas = isEmergencyModule && subMenuId === BOTIQUIN_ALTURAS_SUBMENU_ID;
+  const isBotiquinCasinoPorteria =
+    isEmergencyModule && subMenuId === BOTIQUIN_CASINO_PORTERIA_SUBMENU_ID;
+  const isBotiquinMipeMirfe =
+    isEmergencyModule && subMenuId === BOTIQUIN_MIPE_MIRFE_SUBMENU_ID;
+  const isPuntosEncuentro = isEmergencyModule && subMenuId === PUNTOS_ENCUENTRO_SUBMENU_ID;
+  const isAlarmasEmergencia = isEmergencyModule && subMenuId === ALARMAS_EMERGENCIA_SUBMENU_ID;
+  const isStructuredEmergencyInspection = isPuntosEncuentro || isSalidaEmergencias;
+  const requiresUbicacion =
+    isStructuredEmergencyInspection ||
+    isAlarmasEmergencia ||
+    isBotiquinCasinoPorteria ||
+    isBotiquinMipeMirfe;
+  const showResponsableInspeccionSelector =
+    isExtintores ||
+    isStructuredEmergencyInspection ||
+    isBotiquinAlturas ||
+    isBotiquinCasinoPorteria ||
+    isAlarmasEmergencia;
   const effectiveLoggedSede = lockedSiteId || sedeId;
 
   const extintoresResponsables = useMemo(() => {
-    if (!isExtintores) return [];
+    if (!showResponsableInspeccionSelector) return [];
     const resolvedTarget = storageService.resolveEmergencySedeCode(effectiveLoggedSede).toUpperCase();
     if (!resolvedTarget || resolvedTarget === 'TODAS') {
       return allResponsablesSST;
@@ -139,7 +178,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
         .toUpperCase();
       return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
     });
-  }, [isExtintores, effectiveLoggedSede, allResponsablesSST]);
+  }, [showResponsableInspeccionSelector, effectiveLoggedSede, allResponsablesSST]);
 
   const emergencyChecklistItems = useMemo(
     () => (isEmergencyModule ? CHECKLIST_STANDARDS[subMenuId] || [] : []),
@@ -191,26 +230,126 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
         setEvaluacionChecklist({});
       }
       setFechaRecarga(String(recordToEdit.datosEspecificos?.fechaRecarga || ''));
+      setFotoObligatoria(
+        String(
+          recordToEdit.datosEspecificos?.fotografiaObligatoria ||
+            recordToEdit.evidencias?.[0]?.url ||
+            ''
+        )
+      );
+      setFoto1(
+        String(
+          recordToEdit.datosEspecificos?.fotografia1 ||
+            recordToEdit.datosEspecificos?.fotografiaEstado ||
+            recordToEdit.evidencias?.find(
+              (ev) =>
+                ev.id === 'alm-foto-estado' ||
+                ev.id === 'botcp-foto-estado' ||
+                ev.id === 'botm-foto-estado'
+            )?.url ||
+            recordToEdit.evidencias?.[1]?.url ||
+            ''
+        )
+      );
+      setFoto2(
+        String(
+          recordToEdit.datosEspecificos?.fotografia2 ||
+            recordToEdit.datosEspecificos?.fotografiaDanoMayor ||
+            recordToEdit.evidencias?.find(
+              (ev) => ev.id === 'alm-foto-dano' || ev.id === 'botcp-foto-dano'
+            )?.url ||
+            recordToEdit.evidencias?.[2]?.url ||
+            ''
+        )
+      );
+      const savedCambio = String(recordToEdit.datosEspecificos?.requiereCambio || '').trim();
+      setRequiereCambio(
+        savedCambio.toUpperCase() === 'SI' || savedCambio.toUpperCase() === 'SÍ'
+          ? 'Sí'
+          : savedCambio.toUpperCase() === 'NO'
+          ? 'No'
+          : ''
+      );
+      setFotoEstadoBotiquin(
+        String(
+          recordToEdit.datosEspecificos?.fotografiaEstadoBotiquin ||
+            recordToEdit.evidencias?.find((ev) => ev.id === 'ba-foto-estado')?.url ||
+            ''
+        )
+      );
+      setFotoDanoMayor(
+        String(
+          recordToEdit.datosEspecificos?.fotografiaDanoMayor ||
+            recordToEdit.evidencias?.find((ev) => ev.id === 'ba-foto-dano')?.url ||
+            ''
+        )
+      );
+      setNumeroAlarma(String(recordToEdit.datosEspecificos?.numeroAlarma || ''));
+      setObservacionAdicional(String(recordToEdit.datosEspecificos?.observacionAdicional || ''));
+      setTipoBotiquin(String(recordToEdit.datosEspecificos?.tipoBotiquin || ''));
+      setElementosMasUnidades(String(recordToEdit.datosEspecificos?.elementosMasUnidades || ''));
+      setAusenciaElementos(String(recordToEdit.datosEspecificos?.ausenciaElementos || ''));
+      setFirmaInspeccion(String(recordToEdit.datosEspecificos?.firma || ''));
       setResponsableInspeccion(recordToEdit.responsableRegistro || '');
     } else {
       const m = SST_MODULES.find((mod) => mod.id === initialMenuId) || SST_MODULES[0];
       const s = m.submenus.find((sub) => sub.id === initialSubMenuId) || m.submenus[0];
       const initSede = scopedSiteId || 'MG-MG';
+      const isInitStructured =
+        m.id === EMERGENCY_MODULE_ID &&
+        (s.id === PUNTOS_ENCUENTRO_SUBMENU_ID || s.id === SALIDA_EMERGENCIAS_SUBMENU_ID);
+      const isInitAlarmas =
+        m.id === EMERGENCY_MODULE_ID && s.id === ALARMAS_EMERGENCIA_SUBMENU_ID;
+      const isInitBotiquinAlturas =
+        m.id === EMERGENCY_MODULE_ID && s.id === BOTIQUIN_ALTURAS_SUBMENU_ID;
+      const isInitBotiquinCasinoPorteria =
+        m.id === EMERGENCY_MODULE_ID && s.id === BOTIQUIN_CASINO_PORTERIA_SUBMENU_ID;
+      const isInitBotiquinMipeMirfe =
+        m.id === EMERGENCY_MODULE_ID && s.id === BOTIQUIN_MIPE_MIRFE_SUBMENU_ID;
+      const isInitExt = m.id === EMERGENCY_MODULE_ID && s.id === EXTINTORES_SUBMENU_ID;
       setMenuId(m.id);
       setSubMenuId(s.id);
       setSedeId(initSede);
-      setArea('Operaciones');
+      setArea(
+        isInitStructured ||
+          isInitAlarmas ||
+          isInitBotiquinCasinoPorteria ||
+          isInitBotiquinMipeMirfe
+          ? ''
+          : isInitBotiquinAlturas
+          ? 'Trabajo en Alturas'
+          : 'Operaciones'
+      );
       setFecha(new Date().toISOString().split('T')[0]);
       setEstado('EN_PROCESO');
       setObservaciones('');
       setHallazgos('');
       setAccionesPropuestas('');
       setEvidencias([]);
+      setFotoObligatoria('');
+      setFoto1('');
+      setFoto2('');
+      setRequiereCambio('');
+      setFotoEstadoBotiquin('');
+      setFotoDanoMayor('');
+      setNumeroAlarma('');
+      setObservacionAdicional('');
+      setTipoBotiquin('');
+      setElementosMasUnidades('');
+      setAusenciaElementos('');
+      setFirmaInspeccion('');
       setEvaluacionChecklist({});
       setFechaRecarga('');
 
       const sedeResp = storageService.getEmergencyResponsablesBySede(lockedSiteId || initSede);
-      if (m.id === EMERGENCY_MODULE_ID && s.id === EXTINTORES_SUBMENU_ID && sedeResp.length > 0) {
+      if (
+        (isInitExt ||
+          isInitStructured ||
+          isInitBotiquinAlturas ||
+          isInitBotiquinCasinoPorteria ||
+          isInitAlarmas) &&
+        sedeResp.length > 0
+      ) {
         const matched = sedeResp.find(
           (r) => r.nombre.trim().toUpperCase() === String(user?.displayName || '').trim().toUpperCase()
         );
@@ -361,6 +500,52 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     e.target.value = '';
   };
 
+  const handlePuntoEncuentroPhotoUpload = (
+    setter: React.Dispatch<React.SetStateAction<string>>,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setErrorMsg(`El archivo ${file.name} supera el límite de 8 MB.`);
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return;
+      const img = new Image();
+      img.onerror = () => setter(rawUrl);
+      img.onload = () => {
+        const maxSide = 960;
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width > height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setter(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        setter(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const removeEvidence = (id: string) => {
     setEvidencias((prev) => prev.filter((ev) => ev.id !== id));
   };
@@ -369,12 +554,32 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     e.preventDefault();
     if (isSaving) return;
 
+    if (requiresUbicacion && !area.trim()) {
+      setErrorMsg(`El campo "Ubicación" es obligatorio para ${currentSub.nombre}.`);
+      return;
+    }
+
     if (isEmergencyModule && emergencyChecklistItems.length > 0) {
       const unanswered = emergencyChecklistItems.filter((item) => !evaluacionChecklist[item.id]);
       if (unanswered.length > 0) {
         setErrorMsg('Por favor evalúa todos los criterios con Cumple o No Cumple.');
         return;
       }
+    }
+
+    if (isStructuredEmergencyInspection && !fotoObligatoria.trim()) {
+      setErrorMsg(`Debes tomar o adjuntar la Fotografía (obligatoria) de ${currentSub.nombre}.`);
+      return;
+    }
+
+    if ((isBotiquinAlturas || isBotiquinCasinoPorteria) && !requiereCambio) {
+      setErrorMsg('Por favor indica si algún elemento requiere cambio (Sí o No).');
+      return;
+    }
+
+    if ((isBotiquinAlturas || isBotiquinCasinoPorteria) && requiereCambio === 'Sí' && !observaciones.trim()) {
+      setErrorMsg('Por favor justifica en "Observaciones (otros)" por qué requiere cambio algún elemento.');
+      return;
     }
 
     setIsSaving(true);
@@ -385,7 +590,142 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
     const numeroRegistro =
       recordToEdit?.numeroRegistro || `${prefix}-${new Date().getFullYear()}-${correlative}`;
 
-    const finalEvidencias = evidencias;
+    const finalEvidencias: EvidenciaArchivo[] = isStructuredEmergencyInspection
+      ? [
+          ...(fotoObligatoria
+            ? [
+                {
+                  id: 'pe-foto-obligatoria',
+                  nombre: 'Fotografía (Obligatoria)',
+                  tipo: 'image/jpeg',
+                  url: fotoObligatoria,
+                  tamanoKb: Math.max(1, Math.round((fotoObligatoria.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+          ...(foto1
+            ? [
+                {
+                  id: 'pe-foto-1',
+                  nombre: '1. Fotografía',
+                  tipo: 'image/jpeg',
+                  url: foto1,
+                  tamanoKb: Math.max(1, Math.round((foto1.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+          ...(foto2
+            ? [
+                {
+                  id: 'pe-foto-2',
+                  nombre: '2. Fotografía',
+                  tipo: 'image/jpeg',
+                  url: foto2,
+                  tamanoKb: Math.max(1, Math.round((foto2.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+        ]
+      : isBotiquinAlturas
+      ? [
+          ...(fotoEstadoBotiquin
+            ? [
+                {
+                  id: 'ba-foto-estado',
+                  nombre: 'Fotografía estado del botiquín',
+                  tipo: 'image/jpeg',
+                  url: fotoEstadoBotiquin,
+                  tamanoKb: Math.max(1, Math.round((fotoEstadoBotiquin.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+          ...(fotoDanoMayor
+            ? [
+                {
+                  id: 'ba-foto-dano',
+                  nombre: 'Fotografía en caso de daño mayor',
+                  tipo: 'image/jpeg',
+                  url: fotoDanoMayor,
+                  tamanoKb: Math.max(1, Math.round((fotoDanoMayor.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+        ]
+      : isBotiquinCasinoPorteria
+      ? [
+          ...(foto1
+            ? [
+                {
+                  id: 'botcp-foto-estado',
+                  nombre: '1. Fotografía estado',
+                  tipo: 'image/jpeg',
+                  url: foto1,
+                  tamanoKb: Math.max(1, Math.round((foto1.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+          ...(foto2
+            ? [
+                {
+                  id: 'botcp-foto-dano',
+                  nombre: 'Fotografía en caso de daño mayor',
+                  tipo: 'image/jpeg',
+                  url: foto2,
+                  tamanoKb: Math.max(1, Math.round((foto2.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+        ]
+      : isBotiquinMipeMirfe
+      ? [
+          ...(foto1
+            ? [
+                {
+                  id: 'botm-foto-estado',
+                  nombre: '1. Fotografía estado',
+                  tipo: 'image/jpeg',
+                  url: foto1,
+                  tamanoKb: Math.max(1, Math.round((foto1.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+        ]
+      : isAlarmasEmergencia
+      ? [
+          ...(foto1
+            ? [
+                {
+                  id: 'alm-foto-estado',
+                  nombre: '1. Fotografía estado',
+                  tipo: 'image/jpeg',
+                  url: foto1,
+                  tamanoKb: Math.max(1, Math.round((foto1.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+          ...(foto2
+            ? [
+                {
+                  id: 'alm-foto-dano',
+                  nombre: 'Fotografía en caso de daño mayor',
+                  tipo: 'image/jpeg',
+                  url: foto2,
+                  tamanoKb: Math.max(1, Math.round((foto2.length * 0.75) / 1024)),
+                  fecha,
+                },
+              ]
+            : []),
+        ]
+      : evidencias;
 
     const datosEspecificos = isEmergencyModule
       ? {
@@ -396,6 +736,52 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             ? {
                 fechaRecarga,
                 fechaProximaRecarga,
+              }
+            : {}),
+          ...(isStructuredEmergencyInspection
+            ? {
+                ubicacion: area.trim(),
+                fotografiaObligatoria: fotoObligatoria,
+                fotografia1: foto1 || '',
+                fotografia2: foto2 || '',
+                firma: firmaInspeccion || '',
+              }
+            : {}),
+          ...(isBotiquinAlturas
+            ? {
+                requiereCambio,
+                fotografiaEstadoBotiquin: fotoEstadoBotiquin || '',
+                fotografiaDanoMayor: fotoDanoMayor || '',
+                firma: firmaInspeccion || '',
+              }
+            : {}),
+          ...(isBotiquinCasinoPorteria
+            ? {
+                tipoBotiquin: tipoBotiquin.trim(),
+                ubicacion: area.trim(),
+                elementosMasUnidades: elementosMasUnidades.trim(),
+                ausenciaElementos: ausenciaElementos.trim(),
+                requiereCambio,
+                fotografiaEstado: foto1 || '',
+                fotografiaDanoMayor: foto2 || '',
+                firma: firmaInspeccion || '',
+              }
+            : {}),
+          ...(isBotiquinMipeMirfe
+            ? {
+                ubicacion: area.trim(),
+                fotografiaEstado: foto1 || '',
+                firma: firmaInspeccion || '',
+              }
+            : {}),
+          ...(isAlarmasEmergencia
+            ? {
+                ubicacion: area.trim(),
+                numeroAlarma: numeroAlarma.trim(),
+                observacionAdicional: observacionAdicional.trim(),
+                fotografiaEstado: foto1 || '',
+                fotografiaDanoMayor: foto2 || '',
+                firma: firmaInspeccion || '',
               }
             : {}),
         }
@@ -410,13 +796,15 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
       subModuloNombre: currentSub.nombre,
       fecha,
       sedeId: lockedSiteId || sedeId,
-      area,
+      area: area.trim(),
       supervisor: recordToEdit?.supervisor || undefined,
       cedulaTrabajador: recordToEdit?.cedulaTrabajador || undefined,
       nombreTrabajador: recordToEdit?.nombreTrabajador || undefined,
       puestoTrabajador: recordToEdit?.puestoTrabajador || undefined,
       responsableRegistro:
-        (isExtintores && responsableInspeccion.trim()) || user?.displayName || 'Responsable SST',
+        (showResponsableInspeccionSelector && responsableInspeccion.trim()) ||
+        user?.displayName ||
+        'Responsable SST',
       responsableEmail: user?.email || 'sst@mgconsultores.com',
       estado,
       observaciones: observaciones.trim(),
@@ -562,8 +950,24 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                 id="field-submenu-id"
                 value={subMenuId}
                 onChange={(e) => {
-                  setSubMenuId(e.target.value);
+                  const nextSub = e.target.value;
+                  setSubMenuId(nextSub);
                   setEvaluacionChecklist({});
+                  setRequiereCambio('');
+                  if (isEmergencyModule && nextSub === BOTIQUIN_ALTURAS_SUBMENU_ID) {
+                    setArea('Trabajo en Alturas');
+                  } else if (
+                    isEmergencyModule &&
+                    (nextSub === PUNTOS_ENCUENTRO_SUBMENU_ID ||
+                      nextSub === SALIDA_EMERGENCIAS_SUBMENU_ID ||
+                      nextSub === ALARMAS_EMERGENCIA_SUBMENU_ID ||
+                      nextSub === BOTIQUIN_CASINO_PORTERIA_SUBMENU_ID ||
+                      nextSub === BOTIQUIN_MIPE_MIRFE_SUBMENU_ID)
+                  ) {
+                    setArea('');
+                  } else if (!area.trim()) {
+                    setArea('Operaciones');
+                  }
                 }}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
               >
@@ -580,7 +984,9 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label htmlFor="field-fecha" className="block font-bold text-slate-700 mb-1">
-                Fecha:
+                {requiresUbicacion || isBotiquinAlturas
+                  ? 'Fecha de la inspección:'
+                  : 'Fecha:'}
               </label>
               <input
                 id="field-fecha"
@@ -613,23 +1019,51 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
 
             <div>
               <label htmlFor="field-area" className="block font-bold text-slate-700 mb-1">
-                Área / Sección:
+                {isBotiquinCasinoPorteria ? (
+                  <>
+                    Ubicación del botiquín de emergencia: <span className="text-[#E60000]">*</span>
+                  </>
+                ) : isBotiquinMipeMirfe ? (
+                  <>
+                    Ubicación del botiquín: <span className="text-[#E60000]">*</span>
+                  </>
+                ) : requiresUbicacion ? (
+                  <>
+                    Ubicación: <span className="text-[#E60000]">*</span>
+                  </>
+                ) : (
+                  'Área / Sección:'
+                )}
               </label>
               <input
                 id="field-area"
                 type="text"
-                list="sst-areas-list"
+                list={requiresUbicacion ? undefined : 'sst-areas-list'}
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
-                placeholder="Ej. MIPE, GYPSO, Poscosecha"
+                placeholder={
+                  isPuntosEncuentro
+                    ? 'Ej. Parqueadero Principal, Portería, Zona Verde...'
+                    : isSalidaEmergencias
+                    ? 'Ej. Salida Principal, Portería, Poscosecha...'
+                    : isAlarmasEmergencia
+                    ? 'Ej. Poscosecha, Portería, Bloque 1...'
+                    : isBotiquinCasinoPorteria
+                    ? 'Ej. Casino, Portería Principal...'
+                    : isBotiquinMipeMirfe
+                    ? 'Ej. Caseta MIPE, Caseta MIRFE, Almacén...'
+                    : 'Ej. MIPE, GYPSO, Poscosecha'
+                }
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
                 required
               />
-              <datalist id="sst-areas-list">
-                {Array.from(new Set([...storageService.getAreas(), ...CATALOGO_AREAS])).map((ar) => (
-                  <option key={ar} value={ar} />
-                ))}
-              </datalist>
+              {!requiresUbicacion && (
+                <datalist id="sst-areas-list">
+                  {Array.from(new Set([...storageService.getAreas(), ...CATALOGO_AREAS])).map((ar) => (
+                    <option key={ar} value={ar} />
+                  ))}
+                </datalist>
+              )}
             </div>
 
             <div>
@@ -650,8 +1084,40 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           </div>
 
-          {/* Extintores Recharge Dates (+1 Year Auto-Calculation) & Responsable Inspección */}
-          {isExtintores && (
+          {isBotiquinCasinoPorteria && (
+            <div>
+              <label htmlFor="field-tipo-botiquin" className="block font-bold text-slate-700 mb-1">
+                Tipo de botiquín a inspeccionar:
+              </label>
+              <input
+                id="field-tipo-botiquin"
+                type="text"
+                value={tipoBotiquin}
+                onChange={(e) => setTipoBotiquin(e.target.value)}
+                placeholder="Ej. Tipo A, Casino, Portería..."
+                className="w-full sm:max-w-sm rounded-lg border border-slate-200 px-3 py-2 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+              />
+            </div>
+          )}
+
+          {isAlarmasEmergencia && (
+            <div>
+              <label htmlFor="field-numero-alarma" className="block font-bold text-slate-700 mb-1">
+                Número de alarma:
+              </label>
+              <input
+                id="field-numero-alarma"
+                type="text"
+                value={numeroAlarma}
+                onChange={(e) => setNumeroAlarma(e.target.value)}
+                placeholder="Ej. Alarma 1, A-01, Bloque Principal..."
+                className="w-full sm:max-w-xs rounded-lg border border-slate-200 px-3 py-2 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+              />
+            </div>
+          )}
+
+          {/* Responsable Inspección (Extintores & Puntos de Encuentro) + Extintores Recharge Dates */}
+          {showResponsableInspeccionSelector && (
             <div className="space-y-3 rounded-xl border border-orange-200 bg-orange-50/50 p-3.5">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -786,55 +1252,57 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="field-fecha-recarga" className="block font-bold text-[#0A2958] mb-1">
-                    Fecha de Recarga:
-                  </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      id="field-fecha-recarga"
-                      type="date"
-                      value={fechaRecarga}
-                      onChange={(e) => setFechaRecarga(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="field-fecha-proxima-recarga" className="block font-bold text-[#0A2958]">
-                      Fecha próxima Recarga:
+              {isExtintores && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="field-fecha-recarga" className="block font-bold text-[#0A2958] mb-1">
+                      Fecha de Recarga:
                     </label>
-                    <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                      Calculada (+1 año)
-                    </span>
+                    <div className="relative">
+                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        id="field-fecha-recarga"
+                        type="date"
+                        value={fechaRecarga}
+                        onChange={(e) => setFechaRecarga(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                      />
+                    </div>
                   </div>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      id="field-fecha-proxima-recarga"
-                      type="date"
-                      value={fechaProximaRecarga}
-                      readOnly
-                      className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-bold text-[#0A2958] cursor-not-allowed"
-                    />
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="field-fecha-proxima-recarga" className="block font-bold text-[#0A2958]">
+                        Fecha próxima Recarga:
+                      </label>
+                      <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                        Calculada (+1 año)
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        id="field-fecha-proxima-recarga"
+                        type="date"
+                        value={fechaProximaRecarga}
+                        readOnly
+                        className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-bold text-[#0A2958] cursor-not-allowed"
+                      />
+                    </div>
+                    {extintorAlert &&
+                      (extintorAlert.status === 'expired' || extintorAlert.status === 'upcoming') && (
+                        <p
+                          className={`mt-1 text-[10px] font-bold flex items-center gap-1 ${
+                            extintorAlert.status === 'expired' ? 'text-red-600' : 'text-amber-700'
+                          }`}
+                        >
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>{extintorAlert.label}</span>
+                        </p>
+                      )}
                   </div>
-                  {extintorAlert &&
-                    (extintorAlert.status === 'expired' || extintorAlert.status === 'upcoming') && (
-                      <p
-                        className={`mt-1 text-[10px] font-bold flex items-center gap-1 ${
-                          extintorAlert.status === 'expired' ? 'text-red-600' : 'text-amber-700'
-                        }`}
-                      >
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        <span>{extintorAlert.label}</span>
-                      </p>
-                    )}
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -852,21 +1320,39 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                     Cumple = 1, No Cumple = 0 · dividido entre ítems evaluados
                   </span>
                 </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-black border ${
-                    complianceStats.percentage === null
-                      ? 'bg-white text-slate-600 border-slate-300'
-                      : complianceStats.percentage >= 90
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : complianceStats.percentage >= 70
-                      ? 'bg-amber-100 text-amber-800 border-amber-300'
-                      : 'bg-red-100 text-red-800 border-red-300'
-                  }`}
-                >
-                  {complianceStats.evaluatedCount > 0
-                    ? `% Cumplimiento: ${complianceStats.formatted} (${complianceStats.cumpleCount}/${complianceStats.evaluatedCount})`
-                    : '% Cumplimiento: Pendiente'}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {emergencyChecklistItems.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allCumple: Record<string, 'Cumple' | 'No Cumple'> = {};
+                        emergencyChecklistItems.forEach((it) => {
+                          allCumple[it.id] = 'Cumple';
+                        });
+                        setEvaluacionChecklist(allCumple);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition-colors cursor-pointer"
+                    >
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      <span>Marcar todos Cumple</span>
+                    </button>
+                  )}
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-black border ${
+                      complianceStats.percentage === null
+                        ? 'bg-white text-slate-600 border-slate-300'
+                        : complianceStats.percentage >= 90
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : complianceStats.percentage >= 70
+                        ? 'bg-amber-100 text-amber-800 border-amber-300'
+                        : 'bg-red-100 text-red-800 border-red-300'
+                    }`}
+                  >
+                    {complianceStats.evaluatedCount > 0
+                      ? `% Cumplimiento: ${complianceStats.formatted} (${complianceStats.cumpleCount}/${complianceStats.evaluatedCount})`
+                      : '% Cumplimiento: Pendiente'}
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -912,22 +1398,614 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             </div>
           )}
 
-          {/* Observaciones (Opcional) */}
-          <div>
-            <label htmlFor="field-observaciones" className="block font-bold text-slate-700 mb-1">
-              Observaciones / Descripción del Registro:
-            </label>
-            <textarea
-              id="field-observaciones"
-              rows={3}
-              value={observaciones}
-              onChange={(e) => setObservaciones(e.target.value)}
-              placeholder="Detalla observaciones, condiciones observadas, elementos inspeccionados o novedad (opcional)..."
-              className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
-            />
-          </div>
+          {/* Campos narrativos adicionales para Botiquín Casino y Portería */}
+          {isBotiquinCasinoPorteria && (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="field-mas-unidades" className="block font-bold text-slate-700 mb-1">
+                  Escribe el nombre y cantidad del elemento que tiene más unidades (supera el rango que nos genera la encuesta):
+                </label>
+                <textarea
+                  id="field-mas-unidades"
+                  rows={2}
+                  value={elementosMasUnidades}
+                  onChange={(e) => setElementosMasUnidades(e.target.value)}
+                  placeholder="Ej. Gasas: 15 unidades..."
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="field-ausencia-elementos" className="block font-bold text-slate-700 mb-1">
+                  En caso de ausencia de elementos debe poner el nombre y la cantidad que requiera (ejemplo: aguja):
+                </label>
+                <textarea
+                  id="field-ausencia-elementos"
+                  rows={2}
+                  value={ausenciaElementos}
+                  onChange={(e) => setAusenciaElementos(e.target.value)}
+                  placeholder="Ej. Aguja: 2 unidades..."
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Pregunta ¿Algún elemento requiere cambio? específica de Botiquín Alturas y Botiquín Casino y Portería */}
+          {(isBotiquinAlturas || isBotiquinCasinoPorteria) && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 space-y-2.5">
+              <label className="block font-bold text-[#0A2958]">
+                ¿Algún elemento requiere cambio? (Sí o No y justifique por qué requiere el cambio en el campo de observaciones) <span className="text-[#E60000]">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2 max-w-xs">
+                <button
+                  type="button"
+                  onClick={() => setRequiereCambio('Sí')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    requiereCambio === 'Sí'
+                      ? 'bg-[#EA580C] text-white border-[#EA580C] shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-orange-50'
+                  }`}
+                >
+                  Sí
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequiereCambio('No')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    requiereCambio === 'No'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  No
+                </button>
+              </div>
+              {requiereCambio === 'Sí' && (
+                <p className="text-[11px] font-semibold text-amber-800">
+                  Por favor justifica en el campo &quot;Observaciones (otros)&quot; qué elemento requiere cambio y el motivo.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Observaciones (Opcional u obligatorio si requiere cambio en Botiquines) */}
+          {!isBotiquinAlturas &&
+            !isBotiquinCasinoPorteria &&
+            !isBotiquinMipeMirfe &&
+            !isAlarmasEmergencia && (
+              <div>
+                <label htmlFor="field-observaciones" className="block font-bold text-slate-700 mb-1">
+                  {isStructuredEmergencyInspection
+                    ? 'Observaciones (otros):'
+                    : 'Observaciones / Descripción del Registro:'}
+                </label>
+                <textarea
+                  id="field-observaciones"
+                  rows={3}
+                  value={observaciones}
+                  onChange={(e) => setObservaciones(e.target.value)}
+                  placeholder="Detalla observaciones, condiciones observadas, elementos inspeccionados o novedad (opcional)..."
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+            )}
 
           {/* Espacio para Tomar o Adjuntar Foto / Evidencia */}
+          {isBotiquinMipeMirfe ? (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <label className="font-bold text-[#0A2958] flex items-center gap-1.5">
+                    <Camera className="h-4 w-4 text-[#0A2958]" />
+                    <span>1. Fotografía estado</span>
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-[#0A2958] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123e80] transition-colors">
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>{foto1 ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => handlePuntoEncuentroPhotoUpload(setFoto1, e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                      <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                      <span>Adjuntar Foto</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handlePuntoEncuentroPhotoUpload(setFoto1, e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {foto1 ? (
+                  <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                    <img
+                      src={foto1}
+                      alt="1. Fotografía estado"
+                      className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                    />
+                    <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 flex-1">
+                      <CheckCircle className="h-4 w-4 shrink-0" />
+                      Foto cargada correctamente
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFoto1('')}
+                      className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer text-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Quitar</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-3 text-center text-slate-500 text-xs">
+                    Espacio opcional para fotografía del estado del botiquín.
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-1">
+                <SignaturePad
+                  label="Firma de quien realiza la inspección"
+                  value={firmaInspeccion}
+                  onChange={setFirmaInspeccion}
+                />
+              </div>
+            </div>
+          ) : isBotiquinCasinoPorteria ? (
+            <div className="space-y-3">
+              {[
+                {
+                  key: 'botcp-estado',
+                  label: '1. Fotografía estado',
+                  placeholder: 'Espacio opcional para fotografía del estado del botiquín.',
+                  value: foto1,
+                  setter: setFoto1,
+                },
+                {
+                  key: 'botcp-dano',
+                  label: 'Fotografía en caso de daño mayor',
+                  placeholder: 'Espacio opcional para fotografía en caso de daño mayor.',
+                  value: foto2,
+                  setter: setFoto2,
+                },
+              ].map((slot) => (
+                <div
+                  key={slot.key}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label className="font-bold text-[#0A2958] flex items-center gap-1.5">
+                      <Camera className="h-4 w-4 text-[#0A2958]" />
+                      <span>{slot.label}</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-[#0A2958] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123e80] transition-colors">
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>{slot.value ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                        <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                        <span>Adjuntar Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {slot.value ? (
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={slot.value}
+                        alt={slot.label}
+                        className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                      />
+                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 flex-1">
+                        <CheckCircle className="h-4 w-4 shrink-0" />
+                        Foto cargada correctamente
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => slot.setter('')}
+                        className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer text-xs"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-3 text-center text-slate-500 text-xs">
+                      {slot.placeholder}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <div>
+                <label htmlFor="field-observaciones-botcp" className="block font-bold text-slate-700 mb-1">
+                  Observaciones (otros):
+                  {requiereCambio === 'Sí' && <span className="text-[#E60000] ml-1">*</span>}
+                </label>
+                <textarea
+                  id="field-observaciones-botcp"
+                  rows={3}
+                  value={observaciones}
+                  onChange={(e) => setObservaciones(e.target.value)}
+                  placeholder={
+                    requiereCambio === 'Sí'
+                      ? 'Justifica qué elemento requiere cambio y el motivo...'
+                      : 'Detalla observaciones o novedad encontrada (opcional)...'
+                  }
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+
+              <div className="pt-1">
+                <SignaturePad
+                  label="Firma del responsable de la inspección"
+                  value={firmaInspeccion}
+                  onChange={setFirmaInspeccion}
+                />
+              </div>
+            </div>
+          ) : isAlarmasEmergencia ? (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="field-observacion-adicional" className="block font-bold text-slate-700 mb-1">
+                  Tiene alguna observación adicional, escríbala acá:
+                </label>
+                <textarea
+                  id="field-observacion-adicional"
+                  rows={2}
+                  value={observacionAdicional}
+                  onChange={(e) => setObservacionAdicional(e.target.value)}
+                  placeholder="Escribe aquí cualquier observación adicional sobre la alarma..."
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+
+              {[
+                {
+                  key: 'alarma-estado',
+                  label: '1. Fotografía estado',
+                  placeholder: 'Espacio opcional para fotografía del estado de la alarma.',
+                  value: foto1,
+                  setter: setFoto1,
+                },
+                {
+                  key: 'alarma-dano',
+                  label: 'Fotografía en caso de daño mayor',
+                  placeholder: 'Espacio opcional para fotografía en caso de daño mayor.',
+                  value: foto2,
+                  setter: setFoto2,
+                },
+              ].map((slot) => (
+                <div
+                  key={slot.key}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label className="font-bold text-[#0A2958] flex items-center gap-1.5">
+                      <Camera className="h-4 w-4 text-[#0A2958]" />
+                      <span>{slot.label}</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-[#0A2958] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123e80] transition-colors">
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>{slot.value ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                        <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                        <span>Adjuntar Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {slot.value ? (
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={slot.value}
+                        alt={slot.label}
+                        className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                      />
+                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 flex-1">
+                        <CheckCircle className="h-4 w-4 shrink-0" />
+                        Foto cargada correctamente
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => slot.setter('')}
+                        className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer text-xs"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-3 text-center text-slate-500 text-xs">
+                      {slot.placeholder}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <div>
+                <label htmlFor="field-observaciones-alarma" className="block font-bold text-slate-700 mb-1">
+                  Observaciones (otros):
+                </label>
+                <textarea
+                  id="field-observaciones-alarma"
+                  rows={3}
+                  value={observaciones}
+                  onChange={(e) => setObservaciones(e.target.value)}
+                  placeholder="Justifica aquí los ítems que requieran aclaración u otras novedades (opcional)..."
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+
+              <div className="pt-1">
+                <SignaturePad
+                  label="Firma del responsable de la inspección"
+                  value={firmaInspeccion}
+                  onChange={setFirmaInspeccion}
+                />
+              </div>
+            </div>
+          ) : isBotiquinAlturas ? (
+            <div className="space-y-3">
+              {[
+                {
+                  key: 'estado-botiquin',
+                  label: 'Fotografía estado del botiquín',
+                  placeholder: 'Espacio opcional para fotografía del estado general del botiquín.',
+                  value: fotoEstadoBotiquin,
+                  setter: setFotoEstadoBotiquin,
+                },
+                {
+                  key: 'dano-mayor',
+                  label: 'Fotografía en caso de daño mayor',
+                  placeholder: 'Espacio opcional para fotografía en caso de daño mayor.',
+                  value: fotoDanoMayor,
+                  setter: setFotoDanoMayor,
+                },
+              ].map((slot) => (
+                <div
+                  key={slot.key}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label className="font-bold text-[#0A2958] flex items-center gap-1.5">
+                      <Camera className="h-4 w-4 text-[#0A2958]" />
+                      <span>{slot.label}</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-[#0A2958] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123e80] transition-colors">
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>{slot.value ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                        <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                        <span>Adjuntar Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {slot.value ? (
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={slot.value}
+                        alt={slot.label}
+                        className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                      />
+                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 flex-1">
+                        <CheckCircle className="h-4 w-4 shrink-0" />
+                        Foto cargada correctamente
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => slot.setter('')}
+                        className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer text-xs"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-3 text-center text-slate-500 text-xs">
+                      {slot.placeholder}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <div>
+                <label htmlFor="field-observaciones-botiquin" className="block font-bold text-slate-700 mb-1">
+                  Observaciones (otros):
+                  {requiereCambio === 'Sí' && <span className="text-[#E60000] ml-1">*</span>}
+                </label>
+                <textarea
+                  id="field-observaciones-botiquin"
+                  rows={3}
+                  value={observaciones}
+                  onChange={(e) => setObservaciones(e.target.value)}
+                  placeholder={
+                    requiereCambio === 'Sí'
+                      ? 'Justifica qué elemento requiere cambio y el motivo...'
+                      : 'Detalla observaciones o novedad encontrada (opcional)...'
+                  }
+                  className="w-full rounded-lg border border-slate-200 p-3 text-slate-800 focus:ring-2 focus:ring-[#0A2958]"
+                />
+              </div>
+
+              <div className="pt-1">
+                <SignaturePad
+                  label="Firma del responsable de la inspección"
+                  value={firmaInspeccion}
+                  onChange={setFirmaInspeccion}
+                />
+              </div>
+            </div>
+          ) : isStructuredEmergencyInspection ? (
+            <div className="space-y-3">
+              {[
+                {
+                  key: 'obligatoria',
+                  label: 'Fotografía (obligatoria)',
+                  required: true,
+                  value: fotoObligatoria,
+                  setter: setFotoObligatoria,
+                },
+                {
+                  key: 'foto1',
+                  label: '1. Fotografía',
+                  required: false,
+                  value: foto1,
+                  setter: setFoto1,
+                },
+                {
+                  key: 'foto2',
+                  label: '2. Fotografía',
+                  required: false,
+                  value: foto2,
+                  setter: setFoto2,
+                },
+              ].map((slot) => (
+                <div
+                  key={slot.key}
+                  className={`rounded-xl border p-3.5 ${
+                    slot.required
+                      ? 'border-orange-200 bg-orange-50/40'
+                      : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label className="font-bold text-[#0A2958] flex items-center gap-1.5">
+                      <Camera className="h-4 w-4 text-[#0A2958]" />
+                      <span>
+                        {slot.label}
+                        {slot.required && <span className="text-[#E60000] ml-1">*</span>}
+                      </span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-[#0A2958] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123e80] transition-colors">
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>{slot.value ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors">
+                        <Upload className="h-3.5 w-3.5 text-[#0A2958]" />
+                        <span>Adjuntar Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handlePuntoEncuentroPhotoUpload(slot.setter, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {slot.value ? (
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={slot.value}
+                        alt={slot.label}
+                        className="h-16 w-16 object-cover rounded-lg border border-slate-300"
+                      />
+                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1 flex-1">
+                        <CheckCircle className="h-4 w-4 shrink-0" />
+                        Foto cargada correctamente
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => slot.setter('')}
+                        className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline cursor-pointer text-xs"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 px-3 py-3 text-center text-slate-500 text-xs">
+                      {slot.required
+                        ? `Foto obligatoria de ${currentSub.nombre}.`
+                        : 'Espacio opcional para fotografía adicional.'}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* FIRMA */}
+              <div className="pt-1">
+                <SignaturePad
+                  label="Firma del responsable de la inspección"
+                  value={firmaInspeccion}
+                  onChange={setFirmaInspeccion}
+                />
+              </div>
+            </div>
+          ) : (
           <div
             className={`rounded-xl border p-3.5 transition-colors ${
               isEmergencyModule && hasNoCumple
@@ -1027,6 +2105,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* Planes de Acción y Acciones Inmediatas */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

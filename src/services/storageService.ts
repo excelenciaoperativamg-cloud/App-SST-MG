@@ -947,19 +947,29 @@ export const storageService = {
   },
 
   // ---------------- PERSONNEL MASTER ----------------
+  isActiveWorkerRecord(worker?: Partial<PersonnelWorker> | null): boolean {
+    if (!worker) return false;
+    const estadoUpper = String(worker.estado || 'ACTIVO').trim().toUpperCase();
+    return estadoUpper === 'ACTIVO' || estadoUpper === 'ACTIVA';
+  },
+
   getWorkers(): PersonnelWorker[] {
     try {
       const stored = localStorage.getItem(KEYS.PERSONNEL);
-      if (!stored) return SEED_WORKERS;
+      if (!stored) return SEED_WORKERS.filter((w) => this.isActiveWorkerRecord(w));
       const parsed: PersonnelWorker[] = JSON.parse(stored);
-      if (!Array.isArray(parsed)) return SEED_WORKERS;
-      const cleaned = parsed.filter((w) => !LEGACY_FAKE_WORKER_CEDULAS.has(String(w.cedula).trim()));
+      if (!Array.isArray(parsed)) return SEED_WORKERS.filter((w) => this.isActiveWorkerRecord(w));
+      const cleaned = parsed.filter(
+        (w) =>
+          !LEGACY_FAKE_WORKER_CEDULAS.has(String(w.cedula).trim()) &&
+          this.isActiveWorkerRecord(w)
+      );
       if (cleaned.length !== parsed.length) {
-        localStorage.setItem(KEYS.PERSONNEL, JSON.stringify(cleaned));
+        this.safeSetItem(KEYS.PERSONNEL, JSON.stringify(cleaned));
       }
       return cleaned;
     } catch {
-      return SEED_WORKERS;
+      return SEED_WORKERS.filter((w) => this.isActiveWorkerRecord(w));
     }
   },
 
@@ -971,40 +981,59 @@ export const storageService = {
   saveWorker(worker: PersonnelWorker, auditUser: { email: string; name: string }): PersonnelWorker {
     const workers = this.getWorkers();
     const index = workers.findIndex((w) => w.cedula === worker.cedula);
+
+    if (!this.isActiveWorkerRecord(worker)) {
+      if (index !== -1) {
+        const updatedWorkers = workers.filter((w) => w.cedula !== worker.cedula);
+        this.safeSetItem(KEYS.PERSONNEL, JSON.stringify(updatedWorkers));
+        auditService.log(
+          auditUser.email,
+          auditUser.name,
+          'CAMBIO_ESTADO',
+          'Maestro de Personal',
+          worker.cedula,
+          `Retiro del Maestro de Personal: ${worker.nombre} (C.C. ${worker.cedula})`
+        );
+        this.notify();
+      }
+      return worker;
+    }
+
     let updatedWorkers: PersonnelWorker[];
     const isNew = index === -1;
+    const activeWorker: PersonnelWorker = { ...worker, estado: 'ACTIVO' };
 
     if (isNew) {
-      updatedWorkers = [worker, ...workers];
+      updatedWorkers = [activeWorker, ...workers];
       auditService.log(
         auditUser.email,
         auditUser.name,
         'CREAR',
         'Maestro de Personal',
-        worker.cedula,
-        `Ingreso de trabajador ${worker.nombre} (C.C. ${worker.cedula})`,
+        activeWorker.cedula,
+        `Ingreso de trabajador ${activeWorker.nombre} (C.C. ${activeWorker.cedula})`,
         undefined,
-        worker
+        activeWorker
       );
     } else {
       const prev = workers[index];
       updatedWorkers = [...workers];
-      updatedWorkers[index] = { ...worker, updatedAt: new Date().toISOString() };
+      updatedWorkers[index] = { ...activeWorker, updatedAt: new Date().toISOString() };
       auditService.log(
         auditUser.email,
         auditUser.name,
         'EDITAR',
         'Maestro de Personal',
-        worker.cedula,
-        `Actualización de trabajador ${worker.nombre} (C.C. ${worker.cedula})`,
+        activeWorker.cedula,
+        `Actualización de trabajador ${activeWorker.nombre} (C.C. ${activeWorker.cedula})`,
         prev,
-        worker
+        activeWorker
       );
     }
 
     this.safeSetItem(KEYS.PERSONNEL, JSON.stringify(updatedWorkers));
     this.notify();
-    return worker;
+    return activeWorker;
   },
 
   bulkUpsertWorkers(
@@ -1013,10 +1042,20 @@ export const storageService = {
   ) {
     const existingWorkers = this.getWorkers();
     const map = new Map<string, PersonnelWorker>();
-    existingWorkers.forEach((w) => map.set(w.cedula, w));
+    existingWorkers.forEach((w) => {
+      if (this.isActiveWorkerRecord(w)) {
+        map.set(w.cedula, w);
+      }
+    });
 
+    let activeCount = 0;
     workersToUpsert.forEach((w) => {
-      map.set(w.cedula, w);
+      if (this.isActiveWorkerRecord(w)) {
+        map.set(w.cedula, { ...w, estado: 'ACTIVO' });
+        activeCount++;
+      } else {
+        map.delete(w.cedula);
+      }
     });
 
     const updatedList = Array.from(map.values());
@@ -1028,9 +1067,9 @@ export const storageService = {
       'ACTUALIZAR_MAESTRO',
       'Maestro de Personal',
       `bulk-${Date.now()}`,
-      `Actualización masiva: ${workersToUpsert.length} trabajadores procesados.`,
+      `Actualización masiva: ${activeCount} trabajadores activos procesados.`,
       undefined,
-      { count: workersToUpsert.length }
+      { count: activeCount }
     );
 
     this.notify();
@@ -1040,7 +1079,11 @@ export const storageService = {
     if (!Array.isArray(remoteWorkers) || remoteWorkers.length === 0) return;
     const existingMap = new Map(this.getWorkers().map((w) => [String(w.cedula).trim(), w]));
     const cleaned = remoteWorkers
-      .filter((w) => !LEGACY_FAKE_WORKER_CEDULAS.has(String(w.cedula).trim()))
+      .filter(
+        (w) =>
+          !LEGACY_FAKE_WORKER_CEDULAS.has(String(w.cedula).trim()) &&
+          this.isActiveWorkerRecord(w)
+      )
       .map((w) => {
         const prev = existingMap.get(String(w.cedula).trim());
         const hasRemoteBirth = Boolean(w.fechaNacimiento && String(w.fechaNacimiento).trim());
@@ -1068,6 +1111,7 @@ export const storageService = {
 
         return {
           ...w,
+          estado: 'ACTIVO' as const,
           fechaNacimiento,
           fechaIngreso,
           edad,
@@ -1084,21 +1128,11 @@ export const storageService = {
   ) {
     if (cedulas.length === 0) return;
     const workers = this.getWorkers();
-    const cedulaSet = new Set(cedulas);
-    const now = new Date().toISOString();
-
-    const updated = workers.map((w) => {
-      if (cedulaSet.has(w.cedula) && w.estado === 'ACTIVO') {
-        return {
-          ...w,
-          estado: 'INACTIVO' as const,
-          fechaRetiro: now.split('T')[0],
-          motivoRetiro: 'No figura en carga completa de maestro de personal',
-          updatedAt: now,
-        };
-      }
-      return w;
-    });
+    const cedulaSet = new Set(cedulas.map((c) => String(c).trim()));
+    const updated = workers.filter(
+      (w) => !cedulaSet.has(String(w.cedula).trim()) && this.isActiveWorkerRecord(w)
+    );
+    const removedCount = workers.length - updated.length;
 
     this.safeSetItem(KEYS.PERSONNEL, JSON.stringify(updated));
 
@@ -1107,8 +1141,8 @@ export const storageService = {
       auditUser.name,
       'CAMBIO_ESTADO',
       'Maestro de Personal',
-      `inactivos-${Date.now()}`,
-      `Marcados como inactivos ${cedulas.length} trabajadores no presentes en archivo maestro.`,
+      `retiro-${Date.now()}`,
+      `Retirados del Maestro de Personal ${removedCount} trabajadores inactivos o no presentes en archivo maestro.`,
       undefined,
       { cedulas }
     );

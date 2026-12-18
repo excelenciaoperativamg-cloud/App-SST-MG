@@ -31,6 +31,60 @@ export const isYearOrMonthHeader = (header: string): boolean => {
 export const isExtintoresSheetName = (name: string): boolean =>
   normalizeEmergencyHeader(name).includes('extintor');
 
+export const isPuntoEncuentroSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return n.includes('punto') && n.includes('encuentro');
+};
+
+export const isSalidaEmergenciaSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return n.includes('salida') && n.includes('emergencia');
+};
+
+export const isBotiquinAlturasSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return n.includes('botiquin') && n.includes('altura');
+};
+
+export const isBotiquinCasinoPorteriaSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return n.includes('botiquin') && (n.includes('casino') || n.includes('porteria'));
+};
+
+export const isBotiquinMipeMirfeSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return (
+    n.includes('botiquin') &&
+    (n.includes('mipe') || n.includes('mirfe') || n.includes('almacen') || n.includes('caseta'))
+  );
+};
+
+export const isAlarmasEmergenciaSheetName = (name: string): boolean => {
+  const n = normalizeEmergencyHeader(name);
+  return n.includes('alarma');
+};
+
+export const isYesNoCambioHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  return (
+    n.includes('requiere cambio') ||
+    (n.includes('algun elemento') && n.includes('si o no'))
+  );
+};
+
+export const isMandatoryPhotoHeader = (header: string): boolean =>
+  normalizeEmergencyHeader(header).includes('obligatori');
+
+export const isPrimaryInspectionDateHeader = (header: string): boolean => {
+  const n = normalizeEmergencyHeader(header);
+  return (
+    n === 'fecha' ||
+    n === 'fecha inspeccion' ||
+    n === 'fecha de la inspeccion' ||
+    n === 'fecha registro'
+  );
+};
+
 export const isFechaRecargaHeader = (header: string): boolean => {
   const n = normalizeEmergencyHeader(header);
   if (!n.includes('recarga')) return false;
@@ -348,6 +402,8 @@ const EVALUATION_KEYWORDS = [
   'inmovilizador',
   'collarin',
   'limpieza',
+  'limpia',
+  'limpio',
   'aseo',
   'autonomia',
   'bateria',
@@ -358,10 +414,26 @@ const EVALUATION_KEYWORDS = [
   'bombillo',
   'foco',
   'senalizacion',
+  'senalizad',
+  'visible',
+  'legible',
   'acceso',
   'despejado',
+  'desbloquead',
+  'bloquead',
   'libre',
   'obstruc',
+  'facil',
+  'facilmente',
+  'sentido de evacuacion',
+  'antipanico',
+  'apertura',
+  'bisagra',
+  'mantenimiento',
+  'existen materiales',
+  'materiales almacenados',
+  'conoce',
+  'piso',
   'precinto',
   'pasador',
   'sello',
@@ -413,6 +485,52 @@ const EVALUATION_KEYWORDS = [
   'vigente',
   'insumos',
   'carga',
+  // Botiquín Alturas / insumos de primeros auxilios
+  'gasa',
+  'bajalengua',
+  'cura',
+  'isopo',
+  'hisopo',
+  'toallita',
+  'guante',
+  'venda',
+  'vendaje',
+  'tapaboca',
+  'compresa',
+  'jeringa',
+  'bolsa',
+  'parche',
+  'sabana',
+  'esparadrapo',
+  'cinta',
+  'solucion',
+  'tensiometro',
+  'fonendoscopio',
+  'rcp',
+  'linterna',
+  'micropore',
+  'torniquete',
+  'gafas',
+  'termometro',
+  'camilla',
+  'ferula',
+  'pito',
+  'bvm',
+  'ambu',
+  // Botiquín Casino y Portería
+  'reparil',
+  'voltaren',
+  'linimento',
+  'cotonete',
+  'agua',
+  'tijera',
+  'alcohol',
+  'rifocina',
+  'baja lengua',
+  // Botiquín Caseta MIPE, MIRFE y Almacén
+  'delantal',
+  'aeromascara',
+  'toalla',
 ];
 
 export const isEvaluationHeader = (
@@ -427,7 +545,11 @@ export const isEvaluationHeader = (
     isYearOrMonthHeader(header) ||
     isEmergencyDateHeader(header) ||
     isCompliancePercentageHeader(header) ||
-    isWorkerCedulaHeader(header)
+    isWorkerCedulaHeader(header) ||
+    isYesNoCambioHeader(header) ||
+    n.includes('supera el rango') ||
+    n.includes('tiene mas unidades') ||
+    n.includes('ausencia de elementos')
   ) {
     return false;
   }
@@ -455,8 +577,10 @@ export const isEvaluationHeader = (
     n === 'labor' ||
     n === 'puesto' ||
     n === 'area' ||
-    n.includes('ubicacion') ||
-    n.includes('lugar') ||
+    n === 'ubicacion' ||
+    n.startsWith('ubicacion ') ||
+    n === 'lugar' ||
+    n.startsWith('lugar ') ||
     n.startsWith('tipo') ||
     n.includes('clase') ||
     n.includes('agente') ||

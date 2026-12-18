@@ -271,8 +271,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
-            <span>Inactivos registrados:</span>
-            <span className="font-bold text-slate-700">{stats.inactiveWorkers}</span>
+            <span>Maestro de Personal:</span>
+            <span className="font-bold text-emerald-700">Solo activos</span>
           </div>
         </div>
 

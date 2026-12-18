@@ -341,6 +341,11 @@ function readAppSstMgData_() {
         else if (rawGen.indexOf('M') === 0 || rawGen === 'HOMBRE') generoVal = 'M';
         else if (rawGen) generoVal = 'OTRO';
 
+        const estadoRaw = idxEst !== -1 ? String(row[idxEst] || '').toUpperCase().trim() : '';
+        if (estadoRaw.indexOf('INACTIV') !== -1 || estadoRaw.indexOf('RETIR') !== -1) {
+          continue;
+        }
+
         output.maestro.push({
           id: cedula,
           cedula: cedula,
@@ -350,7 +355,7 @@ function readAppSstMgData_() {
           cargo: cargoVal || puestoVal,
           area: idxArea !== -1 ? String(row[idxArea] || '').trim() : '',
           supervisor: idxSup !== -1 ? String(row[idxSup] || '').trim() : '',
-          estado: idxEst !== -1 && String(row[idxEst]).toUpperCase().indexOf('INACTIVO') !== -1 ? 'INACTIVO' : 'ACTIVO',
+          estado: 'ACTIVO',
           fechaNacimiento: fechaNac,
           edad: edadVal,
           genero: generoVal,

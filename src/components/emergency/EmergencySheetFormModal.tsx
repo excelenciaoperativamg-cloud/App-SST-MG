@@ -14,6 +14,7 @@ import {
   Plus,
   X,
   Save,
+  Upload,
 } from 'lucide-react';
 import {
   EmergencySheetData,
@@ -32,6 +33,15 @@ import {
   isEmergencyIdHeader,
   isYearOrMonthHeader,
   isExtintoresSheetName,
+  isPuntoEncuentroSheetName,
+  isSalidaEmergenciaSheetName,
+  isBotiquinAlturasSheetName,
+  isBotiquinCasinoPorteriaSheetName,
+  isBotiquinMipeMirfeSheetName,
+  isAlarmasEmergenciaSheetName,
+  isYesNoCambioHeader,
+  isMandatoryPhotoHeader,
+  isPrimaryInspectionDateHeader,
   isFechaRecargaHeader,
   isFechaProximaRecargaHeader,
   isEmergencyDateHeader,
@@ -112,6 +122,7 @@ type EmergencyFieldKind =
   | 'area'
   | 'id'
   | 'evaluation'
+  | 'yesno'
   | 'compliance'
   | 'text';
 
@@ -123,13 +134,17 @@ const resolveFieldKind = (
   const n = normalizeEmergencyHeader(header);
   if (n.includes('firma')) return 'signature';
   if (n.includes('foto') || n.includes('imagen') || n.includes('evidencia')) return 'image';
+  if (isYesNoCambioHeader(header)) return 'yesno';
   if (
     n.includes('observacion') ||
     n.includes('hallazgo') ||
     n.includes('accion') ||
     n.includes('comentario') ||
     n.includes('recomendacion') ||
-    n.includes('novedad')
+    n.includes('novedad') ||
+    n.includes('supera el rango') ||
+    n.includes('tiene mas unidades') ||
+    n.includes('ausencia de elementos')
   ) {
     return 'textarea';
   }
@@ -242,6 +257,73 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
     [sheet]
   );
 
+  const isPuntoEncuentroSheet = useMemo(
+    () => (sheet ? isPuntoEncuentroSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isSalidaEmergenciaSheet = useMemo(
+    () => (sheet ? isSalidaEmergenciaSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isBotiquinAlturasSheet = useMemo(
+    () => (sheet ? isBotiquinAlturasSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isBotiquinCasinoPorteriaSheet = useMemo(
+    () => (sheet ? isBotiquinCasinoPorteriaSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isBotiquinMipeMirfeSheet = useMemo(
+    () => (sheet ? isBotiquinMipeMirfeSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const isAlarmasEmergenciaSheet = useMemo(
+    () => (sheet ? isAlarmasEmergenciaSheetName(sheet.sheetName) : false),
+    [sheet]
+  );
+
+  const formatFieldLabel = (rawHeader: string): string => {
+    const trimmed = String(rawHeader || '').trim();
+    if (!trimmed) return '';
+    // Convert ALL-CAPS sheet headers (e.g. Punto de Encuentro, Salida Emergencias) to sentence case like Extintores
+    const lettersOnly = trimmed.replace(/[^a-zA-ZÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+    const isAllUpper =
+      lettersOnly.length > 0 && lettersOnly === lettersOnly.toUpperCase();
+    if (!isAllUpper) return trimmed;
+
+    const spaced = trimmed.replace(/(\d+\.)([A-Za-zÁÉÍÓÚÜÑ])/, '$1 $2').toLowerCase();
+    const firstLetterIdx = spaced.search(/[a-záéíóúüñ]/);
+    if (firstLetterIdx === -1) return spaced;
+    return (
+      spaced.slice(0, firstLetterIdx) +
+      spaced.charAt(firstLetterIdx).toUpperCase() +
+      spaced.slice(firstLetterIdx + 1)
+    );
+  };
+
+  const isAlwaysVisiblePhotoHeader = (header: string): boolean => {
+    const n = normalizeEmergencyHeader(header);
+    if (isMandatoryPhotoHeader(header)) return true;
+    if (/^\d+\s*\.?\s*(foto|fotografia|imagen)/.test(n)) return true;
+    if (
+      (isPuntoEncuentroSheet ||
+        isSalidaEmergenciaSheet ||
+        isBotiquinAlturasSheet ||
+        isBotiquinCasinoPorteriaSheet ||
+        isBotiquinMipeMirfeSheet ||
+        isAlarmasEmergenciaSheet) &&
+      !n.includes('no cumple')
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const isResponsableInspeccionHeader = (header: string): boolean => {
     const n = normalizeEmergencyHeader(header);
     return !n.includes('firma') && (n.includes('responsable') || n.includes('inspector'));
@@ -324,8 +406,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       ? userSiteId.trim()
       : currentFormSede || (activeSiteId && activeSiteId !== 'TODAS' ? activeSiteId.trim() : '');
 
-  const extintoresResponsables = useMemo(() => {
-    if (!isExtintorSheet) return [];
+  const scopedResponsables = useMemo(() => {
     const resolvedTarget = storageService.resolveEmergencySedeCode(effectiveLoggedSede).toUpperCase();
     if (!resolvedTarget || resolvedTarget === 'TODAS') {
       return allResponsablesSST;
@@ -336,7 +417,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         .toUpperCase();
       return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
     });
-  }, [isExtintorSheet, effectiveLoggedSede, allResponsablesSST]);
+  }, [effectiveLoggedSede, allResponsablesSST]);
 
   // Supervisors from Maestro scoped to currentFormSede (excluding JERSSON SUAREZ)
   const supervisorOptions = useMemo(() => {
@@ -399,7 +480,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       // Smart defaults for new inspection row (Año/Mes kept silently synced for Drive columns)
       if (idx === 0 && (n.startsWith('id') || n.includes('codigo') || n.includes('consecutivo'))) {
         initial[header] = generateRowId(sheet.sheetName);
-      } else if (n === 'fecha' || n === 'fecha inspeccion' || n === 'fecha registro') {
+      } else if (isPrimaryInspectionDateHeader(header)) {
         initial[header] = todayISO;
       } else if (n === 'ano' || n === 'año') {
         initial[header] = String(getAnioFecha(todayISO));
@@ -408,25 +489,21 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       } else if (n.includes('sede')) {
         initial[header] = defaultSede;
       } else if (isResponsableInspeccionHeader(header)) {
-        if (isExtintorSheet) {
-          const sedeRespList = getResponsablesForSede(
-            !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : defaultSede
+        const sedeRespList = getResponsablesForSede(
+          !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : defaultSede
+        );
+        if (sedeRespList.length > 0) {
+          const matchedUserResp = sedeRespList.find(
+            (r) =>
+              r.nombre.trim().toUpperCase() ===
+              String(user?.displayName || '').trim().toUpperCase()
           );
-          if (sedeRespList.length > 0) {
-            const matchedUserResp = sedeRespList.find(
-              (r) =>
-                r.nombre.trim().toUpperCase() ===
-                String(user?.displayName || '').trim().toUpperCase()
-            );
-            if (matchedUserResp) {
-              initial[header] = matchedUserResp.nombre;
-            } else if (sedeRespList.length === 1) {
-              initial[header] = sedeRespList[0].nombre;
-            } else {
-              initial[header] = '';
-            }
+          if (matchedUserResp) {
+            initial[header] = matchedUserResp.nombre;
+          } else if (sedeRespList.length === 1) {
+            initial[header] = sedeRespList[0].nombre;
           } else {
-            initial[header] = user?.displayName || '';
+            initial[header] = '';
           }
         } else {
           initial[header] = user?.displayName || '';
@@ -490,7 +567,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
       const next: Record<string, string> = { ...prev, [header]: newVal };
 
       // Silently sync Año / Mes when primary Fecha changes
-      if (n === 'fecha' || n === 'fecha inspeccion' || n === 'fecha registro') {
+      if (isPrimaryInspectionDateHeader(header)) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(newVal)) {
           sheet.headers.forEach((h) => {
             const nh = normalizeEmergencyHeader(h);
@@ -500,8 +577,8 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         }
       }
 
-      // Extintores: update Responsable Inspección when Sede changes
-      if (n.includes('sede') && isExtintorSheet) {
+      // Update Responsable Inspección when Sede changes
+      if (n.includes('sede')) {
         const nextSede = !isAdmin && userSiteId && userSiteId !== 'TODAS' ? userSiteId.trim() : newVal;
         const nextRespList = getResponsablesForSede(nextSede);
         if (nextRespList.length > 0) {
@@ -536,6 +613,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         if (!isNoCumpleValue(newVal)) {
           imageHeaders.forEach((ih) => {
             if (
+              !isAlwaysVisiblePhotoHeader(ih) &&
               imageToEvaluationMap[ih] === header &&
               String(next[ih] || '').startsWith('data:image')
             ) {
@@ -546,7 +624,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         const stillHasNoCumple = evaluationHeaders.some((eh) => isNoCumpleValue(next[eh]));
         if (!stillHasNoCumple) {
           imageHeaders.forEach((ih) => {
-            if (String(next[ih] || '').startsWith('data:image')) {
+            if (!isAlwaysVisiblePhotoHeader(ih) && String(next[ih] || '').startsWith('data:image')) {
               next[ih] = '';
             }
           });
@@ -615,9 +693,10 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const isFieldRequired = (header: string, idx: number, kind: EmergencyFieldKind): boolean => {
     if (isEmergencyIdHeader(header) || isYearOrMonthHeader(header)) return false;
     const n = normalizeEmergencyHeader(header);
+    if (kind === 'image' && isMandatoryPhotoHeader(header)) return true;
     if (kind === 'textarea' || kind === 'image' || kind === 'signature' || kind === 'compliance') return false;
     if (n.includes('observa') || n.includes('comentario') || n.includes('nota')) return false;
-    if (idx === 0 || kind === 'sede' || n === 'fecha' || n === 'fecha inspeccion') return true;
+    if (idx === 0 || kind === 'sede' || isPrimaryInspectionDateHeader(header)) return true;
     return false;
   };
 
@@ -665,8 +744,9 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
         }
       }
 
-      // Clear photo attachments when the linked item (or whole form) is not No Cumple
+      // Clear No-Cumple-only photo attachments when the linked item (or whole form) is not No Cumple
       imageHeaders.forEach((ih) => {
+        if (isAlwaysVisiblePhotoHeader(ih)) return;
         const linkedEval = imageToEvaluationMap[ih];
         const shouldKeep = linkedEval
           ? isNoCumpleValue(enforcedValues[linkedEval])
@@ -789,6 +869,46 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
             </div>
           )}
 
+          {evaluationHeaders.length > 6 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <span className="text-[11px] font-semibold text-slate-600">
+                {evaluationHeaders.length} criterios por evaluar ({complianceStats.cumpleCount}/{evaluationHeaders.length} marcados Cumple)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setValues((prev) => {
+                    const next = { ...prev };
+                    evaluationHeaders.forEach((eh) => {
+                      next[eh] = 'Cumple';
+                    });
+                    if (complianceHeaders.length > 0) {
+                      const stats = calculateComplianceStats(
+                        evaluationHeaders.map((eh) => next[eh])
+                      );
+                      complianceHeaders.forEach((ch) => {
+                        next[ch] = stats.formatted;
+                      });
+                    }
+                    imageHeaders.forEach((ih) => {
+                      if (!isAlwaysVisiblePhotoHeader(ih) && String(next[ih] || '').startsWith('data:image')) {
+                        next[ih] = '';
+                      }
+                    });
+                    if (String(next['Evidencia_No_Cumple'] || '').startsWith('data:image')) {
+                      next['Evidencia_No_Cumple'] = '';
+                    }
+                    return next;
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Marcar todos Cumple</span>
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {sheet.headers.map((header, idx) => {
               if (isEmergencyIdHeader(header) || isYearOrMonthHeader(header)) return null;
@@ -800,40 +920,82 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
               const suggestions = getSmartSuggestions(header);
 
               if (kind === 'image') {
-                // Only show photo capture when its paired evaluation criterion (or general fallback) is No Cumple
                 const linkedEvalHeader = imageToEvaluationMap[header] ?? null;
-                const shouldShowPhoto = linkedEvalHeader
+                const alwaysVisible = isAlwaysVisiblePhotoHeader(header);
+                const mandatoryPhoto = isMandatoryPhotoHeader(header);
+                const shouldShowPhoto = alwaysVisible
+                  ? true
+                  : linkedEvalHeader
                   ? isNoCumpleValue(values[linkedEvalHeader])
                   : hasNoCumple;
                 if (!shouldShowPhoto) return null;
 
+                const isNoCumpleMode = !alwaysVisible;
                 const isBase64 = val.startsWith('data:image');
                 const isDriveRef = Boolean(val && !isBase64);
                 return (
                   <div
                     key={header}
-                    className="md:col-span-2 space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3.5"
+                    className={`md:col-span-2 space-y-2 rounded-xl border p-3.5 ${
+                      isNoCumpleMode
+                        ? 'border-red-200 bg-red-50/40'
+                        : 'border-slate-200 bg-slate-50/60'
+                    }`}
                   >
-                    <label className="flex items-center gap-1.5 font-bold text-red-800">
-                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <label
+                      className={`flex items-center gap-1.5 font-bold ${
+                        isNoCumpleMode ? 'text-red-800' : 'text-[#0A2958]'
+                      }`}
+                    >
+                      {isNoCumpleMode ? (
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-[#0A2958] shrink-0" />
+                      )}
                       <span>
                         {linkedEvalHeader
-                          ? `${header} — Evidencia de "${linkedEvalHeader}" (No Cumple)`
-                          : `${header} (Evidencia por hallazgo No Cumple)`}
+                          ? `${formatFieldLabel(header)} — Evidencia de "${formatFieldLabel(linkedEvalHeader)}" (No Cumple)`
+                          : isNoCumpleMode
+                          ? `${formatFieldLabel(header)} (Evidencia por hallazgo No Cumple)`
+                          : formatFieldLabel(header)}
+                        {mandatoryPhoto && <span className="text-[#E60000] ml-1">*</span>}
                       </span>
                     </label>
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed border-red-300 bg-white">
-                      <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E60000] hover:bg-red-700 text-white font-bold cursor-pointer transition-colors w-fit">
-                        <Camera className="w-4 h-4" />
-                        <span>{val ? 'Reemplazar Foto / Evidencia' : 'Tomar o Adjuntar Foto'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(e) => handleImageUpload(header, e)}
-                          className="hidden"
-                        />
-                      </label>
+                    <div
+                      className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border border-dashed bg-white ${
+                        isNoCumpleMode ? 'border-red-300' : 'border-slate-300'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-white font-bold cursor-pointer transition-colors w-fit ${
+                            isNoCumpleMode
+                              ? 'bg-[#E60000] hover:bg-red-700'
+                              : 'bg-[#0A2958] hover:bg-[#123e80]'
+                          }`}
+                        >
+                          <Camera className="w-4 h-4" />
+                          <span>{val ? 'Reemplazar Foto' : 'Tomar Foto'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={(e) => handleImageUpload(header, e)}
+                            className="hidden"
+                          />
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold cursor-pointer transition-colors w-fit">
+                          <Upload className="w-4 h-4 text-[#0A2958]" />
+                          <span>Adjuntar Foto</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleImageUpload(header, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
 
                       {isBase64 && (
                         <div className="flex items-center gap-3">
@@ -879,7 +1041,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex flex-col justify-between gap-2.5"
                   >
                     <label className="block font-bold text-[#0A2958] leading-snug">
-                      {header}
+                      {formatFieldLabel(header)}
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -911,6 +1073,55 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 );
               }
 
+              if (kind === 'yesno') {
+                const upperYn = String(val || '').trim().toUpperCase();
+                const normalizedYn =
+                  upperYn === 'SI' || upperYn === 'SÍ'
+                    ? 'Sí'
+                    : upperYn === 'NO'
+                    ? 'No'
+                    : '';
+                return (
+                  <div
+                    key={header}
+                    className="md:col-span-2 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 flex flex-col gap-2.5"
+                  >
+                    <label className="block font-bold text-[#0A2958] leading-snug">
+                      {formatFieldLabel(header)}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 max-w-xs">
+                      <button
+                        type="button"
+                        onClick={() => handleFieldChange(header, 'Sí')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          normalizedYn === 'Sí'
+                            ? 'bg-[#EA580C] text-white border-[#EA580C] shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-orange-50'
+                        }`}
+                      >
+                        Sí
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleFieldChange(header, 'No')}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          normalizedYn === 'No'
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        No
+                      </button>
+                    </div>
+                    {normalizedYn === 'Sí' && (
+                      <p className="text-[11px] font-semibold text-amber-800">
+                        Justifica por qué requiere el cambio en el campo de observaciones.
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+
               if (kind === 'compliance') {
                 const displayPct = complianceStats.formatted || val || '0%';
                 const pctColor =
@@ -928,7 +1139,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     className={`rounded-xl border p-3 flex flex-col justify-between gap-1.5 ${pctColor}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <label className="block font-bold text-[#0A2958]">{header}</label>
+                      <label className="block font-bold text-[#0A2958]">{formatFieldLabel(header)}</label>
                       <span className="text-[10px] font-bold bg-white/80 text-[#0A2958] border border-slate-200 px-2 py-0.5 rounded-md">
                         Automático
                       </span>
@@ -948,12 +1159,12 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
               if (kind === 'textarea') {
                 return (
                   <div key={header} className="md:col-span-2 space-y-1.5">
-                    <label className="block font-bold text-[#0A2958]">{header}</label>
+                    <label className="block font-bold text-[#0A2958]">{formatFieldLabel(header)}</label>
                     <textarea
                       rows={3}
                       value={val}
                       onChange={(e) => handleFieldChange(header, e.target.value)}
-                      placeholder={`Ingresa ${header.toLowerCase()}...`}
+                      placeholder={`Ingresa ${formatFieldLabel(header).toLowerCase()}...`}
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
                     />
                   </div>
@@ -981,7 +1192,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     )}
                     {!isDriveRef && (
                       <SignaturePad
-                        label={header}
+                        label={formatFieldLabel(header)}
                         value={val}
                         onChange={(dataUrl) => handleFieldChange(header, dataUrl)}
                       />
@@ -996,7 +1207,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 return (
                   <div key={header} className="space-y-1.5">
                     <label className="block font-bold text-[#0A2958]">
-                      {header} {required && <span className="text-[#E60000]">*</span>}
+                      {formatFieldLabel(header)} {required && <span className="text-[#E60000]">*</span>}
                     </label>
                     <div className="relative">
                       <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -1035,7 +1246,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                   <div key={header} className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <label className="block font-bold text-[#0A2958]">
-                        {header} {required && <span className="text-[#E60000]">*</span>}
+                        {formatFieldLabel(header)} {required && <span className="text-[#E60000]">*</span>}
                       </label>
                       {isAutoNextRecharge && (
                         <span className="text-[10px] font-bold text-[#0A2958] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
@@ -1081,7 +1292,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 return (
                   <div key={header} className="space-y-1.5">
                     <label className="block font-bold text-[#0A2958]">
-                      {header} {required && <span className="text-[#E60000]">*</span>}
+                      {formatFieldLabel(header)} {required && <span className="text-[#E60000]">*</span>}
                     </label>
                     <input
                       type="text"
@@ -1101,9 +1312,9 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 );
               }
 
-              if (isExtintorSheet && isResponsableInspeccionHeader(header)) {
+              if (isResponsableInspeccionHeader(header)) {
                 const knownNames = new Set(
-                  extintoresResponsables.map((r) => r.nombre.trim().toUpperCase())
+                  scopedResponsables.map((r) => r.nombre.trim().toUpperCase())
                 );
                 const hasLegacyValue = Boolean(
                   val.trim() && !knownNames.has(val.trim().toUpperCase())
@@ -1157,7 +1368,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                   <div key={header} className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="block font-bold text-[#0A2958]">
-                        {header} {required && <span className="text-[#E60000]">*</span>}
+                        {formatFieldLabel(header)} {required && <span className="text-[#E60000]">*</span>}
                       </label>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
@@ -1189,12 +1400,12 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
                       >
                         <option value="">
-                          {extintoresResponsables.length > 0
+                          {scopedResponsables.length > 0
                             ? 'Seleccionar responsable de inspección...'
                             : `Sin responsables en ${sedeLabel} — usa "Agregar / Eliminar"`}
                         </option>
                         {hasLegacyValue && <option value={val}>{val}</option>}
-                        {extintoresResponsables.map((resp) => (
+                        {scopedResponsables.map((resp) => (
                           <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
                             {resp.nombre}
                             {resp.cargo ? ` — ${resp.cargo}` : ''}
@@ -1240,12 +1451,12 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         )}
 
                         <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white max-h-40 overflow-y-auto">
-                          {extintoresResponsables.length === 0 ? (
+                          {scopedResponsables.length === 0 ? (
                             <div className="px-2.5 py-2 text-center text-[11px] text-slate-500">
                               Sin responsables registrados en {sedeLabel}. Agrega uno arriba.
                             </div>
                           ) : (
-                            extintoresResponsables.map((resp) => {
+                            scopedResponsables.map((resp) => {
                               const isSelected =
                                 val.trim().toUpperCase() === resp.nombre.trim().toUpperCase();
                               return (
@@ -1285,7 +1496,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
               return (
                 <div key={header} className="space-y-1.5">
                   <label className="block font-bold text-[#0A2958]">
-                    {header} {required && <span className="text-[#E60000]">*</span>}
+                    {formatFieldLabel(header)} {required && <span className="text-[#E60000]">*</span>}
                   </label>
                   <input
                     type="text"
@@ -1295,8 +1506,8 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                     required={required}
                     placeholder={
                       suggestions.length > 0
-                        ? `Seleccionar o escribir ${header.toLowerCase()}...`
-                        : `Ingresa ${header.toLowerCase()}...`
+                        ? `Seleccionar o escribir ${formatFieldLabel(header).toLowerCase()}...`
+                        : `Ingresa ${formatFieldLabel(header).toLowerCase()}...`
                     }
                     className={`w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0A2958] ${
                       kind === 'id' ? 'font-mono font-bold text-[#0A2958] bg-slate-50' : ''

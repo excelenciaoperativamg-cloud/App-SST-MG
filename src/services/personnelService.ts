@@ -86,6 +86,7 @@ export const personnelService = {
           }> = [];
           let unchangedCount = 0;
           const processedCedulas = new Set<string>();
+          const retiredInFile: PersonnelWorker[] = [];
 
           rawRows.forEach((row, index) => {
             const rowNumber = index + 2; // Row 1 is header
@@ -135,6 +136,7 @@ export const personnelService = {
             const puesto = cargo;
             const eps = getVal(['EPS', 'Entidad de Salud']);
             const arl = getVal(['ARL', 'Aseguradora de Riesgos']);
+            const estadoRaw = getVal(['Estado', 'Estado Trabajador', 'Situación', 'Situacion']).toUpperCase();
 
             // Validate required fields
             if (!cedula) {
@@ -158,6 +160,15 @@ export const personnelService = {
               return;
             }
             processedCedulas.add(cedula);
+
+            // Only active personnel are kept in Maestro de Personal
+            if (estadoRaw.includes('INACTIV') || estadoRaw.includes('RETIR')) {
+              const existingRetired = existingMap.get(cedula);
+              if (existingRetired) {
+                retiredInFile.push(existingRetired);
+              }
+              return;
+            }
 
             if (!nombre) {
               validationErrors.push({ row: rowNumber, cedula, error: 'El Nombre del trabajador es obligatorio.' });
@@ -272,6 +283,7 @@ export const personnelService = {
             updatedWorkers,
             unchangedCount,
             missingInFile,
+            retiredInFile,
             validationErrors,
             isFullReplacement,
           });

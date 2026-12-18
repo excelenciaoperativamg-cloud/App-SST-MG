@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { SSTRecord, PersonnelWorker } from '../types';
+import { CHECKLIST_STANDARDS } from '../config/checklistStandards';
 import { auditService } from './auditService';
 
 export const exportService = {
@@ -153,6 +154,24 @@ export const exportService = {
       ]);
     }
 
+    if (record.datosEspecificos?.numeroAlarma) {
+      metaData.push([
+        'Número de alarma:',
+        String(record.datosEspecificos.numeroAlarma),
+        'Correo Responsable:',
+        record.responsableEmail,
+      ]);
+    }
+
+    if (record.datosEspecificos?.tipoBotiquin) {
+      metaData.push([
+        'Tipo de botiquín:',
+        String(record.datosEspecificos.tipoBotiquin),
+        'Correo Responsable:',
+        record.responsableEmail,
+      ]);
+    }
+
     autoTable(doc, {
       startY: 48,
       body: metaData,
@@ -178,9 +197,20 @@ export const exportService = {
     doc.setFont('helvetica', 'bold');
     doc.text('1. Observaciones y Descripción de la Actividad', 14, currentY);
 
+    const obsRows: string[][] = [[record.observaciones || 'Sin observaciones registradas.']];
+    if (record.datosEspecificos?.observacionAdicional) {
+      obsRows.push([`Observación adicional: ${String(record.datosEspecificos.observacionAdicional)}`]);
+    }
+    if (record.datosEspecificos?.elementosMasUnidades) {
+      obsRows.push([`Elemento con más unidades: ${String(record.datosEspecificos.elementosMasUnidades)}`]);
+    }
+    if (record.datosEspecificos?.ausenciaElementos) {
+      obsRows.push([`Ausencia de elementos requeridos: ${String(record.datosEspecificos.ausenciaElementos)}`]);
+    }
+
     autoTable(doc, {
       startY: currentY + 3,
-      body: [[record.observaciones || 'Sin observaciones registradas.']],
+      body: obsRows,
       theme: 'grid',
       styles: {
         fontSize: 9,
@@ -216,6 +246,51 @@ export const exportService = {
       currentY = (doc as any).lastAutoTable.finalY + 8;
     }
 
+    // Checklist evaluation summary if present (e.g. Puntos de Encuentro / Inspecciones)
+    const evalMap = record.datosEspecificos?.evaluacionChecklist;
+    if (evalMap && typeof evalMap === 'object' && Object.keys(evalMap).length > 0) {
+      const checklistDefs = CHECKLIST_STANDARDS[record.subMenuId] || [];
+      const evalRows = checklistDefs.length > 0
+        ? checklistDefs.map((item, idx) => [
+            `${idx + 1}. ${item.criterio}`,
+            String(evalMap[item.id] || 'N/A'),
+          ])
+        : Object.entries(evalMap).map(([k, v]) => [k, String(v || 'N/A')]);
+
+      if (doc.internal.pageSize.getHeight() - currentY < 45) {
+        doc.addPage();
+        currentY = 20;
+      }
+
+      doc.setFontSize(11);
+      doc.setTextColor(10, 41, 88);
+      doc.setFont('helvetica', 'bold');
+      const pctLabel = record.datosEspecificos?.porcentajeCumplimiento
+        ? ` (${record.datosEspecificos.porcentajeCumplimiento})`
+        : '';
+      doc.text(`3. Criterios de Inspección${pctLabel}`, 14, currentY);
+
+      autoTable(doc, {
+        startY: currentY + 3,
+        head: [['Criterio Evaluado', 'Resultado']],
+        body: [
+          ...evalRows,
+          ...(record.datosEspecificos?.requiereCambio
+            ? [['¿Algún elemento requiere cambio?', String(record.datosEspecificos.requiereCambio)]]
+            : []),
+        ],
+        theme: 'grid',
+        headStyles: { fillColor: [10, 41, 88], textColor: 255, fontSize: 8 },
+        styles: { fontSize: 8, cellPadding: 2.5 },
+        columnStyles: {
+          0: { cellWidth: 148 },
+          1: { cellWidth: 34, fontStyle: 'bold', halign: 'center' },
+        },
+      });
+
+      currentY = (doc as any).lastAutoTable.finalY + 8;
+    }
+
     // Signatures Section
     const remainingSpace = doc.internal.pageSize.getHeight() - currentY;
     if (remainingSpace < 45) {
@@ -229,6 +304,15 @@ export const exportService = {
     doc.text('Firmas y Aprobaciones Responsables:', 14, currentY + 10);
 
     const sigY = currentY + 32;
+
+    const inspectorSignature = record.datosEspecificos?.firma;
+    if (typeof inspectorSignature === 'string' && inspectorSignature.startsWith('data:image')) {
+      try {
+        doc.addImage(inspectorSignature, 'PNG', 22, sigY - 18, 50, 16);
+      } catch {
+        // Ignore invalid image data
+      }
+    }
 
     // Signature 1: Responsable SST
     doc.setDrawColor(148, 163, 184);

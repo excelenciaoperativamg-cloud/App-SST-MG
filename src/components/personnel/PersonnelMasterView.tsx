@@ -22,13 +22,15 @@ export const PersonnelMasterView: React.FC = () => {
   const effectiveSiteScope = lockedSiteId || (isAdmin ? activeSiteId || 'TODAS' : 'TODAS');
 
   const [search, setSearch] = useState('');
-  const [selectedEstado, setSelectedEstado] = useState<'TODOS' | 'ACTIVO' | 'INACTIVO'>('ACTIVO');
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState<PersonnelWorker | null>(null);
 
   const siteScopedWorkers = useMemo(() => {
-    if (!effectiveSiteScope || effectiveSiteScope === 'TODAS') return workers;
-    return workers.filter(
+    const activeOnly = workers.filter(
+      (w) => String(w.estado || 'ACTIVO').trim().toUpperCase() === 'ACTIVO'
+    );
+    if (!effectiveSiteScope || effectiveSiteScope === 'TODAS') return activeOnly;
+    return activeOnly.filter(
       (w) => String(w.sedeId || '').trim().toUpperCase() === effectiveSiteScope.trim().toUpperCase()
     );
   }, [workers, effectiveSiteScope]);
@@ -36,7 +38,6 @@ export const PersonnelMasterView: React.FC = () => {
   // Filtered workers list
   const filteredWorkers = useMemo(() => {
     return siteScopedWorkers.filter((w) => {
-      if (selectedEstado !== 'TODOS' && w.estado !== selectedEstado) return false;
       if (search.trim()) {
         const query = search.toLowerCase();
         const matches =
@@ -48,10 +49,12 @@ export const PersonnelMasterView: React.FC = () => {
       }
       return true;
     });
-  }, [siteScopedWorkers, selectedEstado, search]);
+  }, [siteScopedWorkers, search]);
 
-  const activeCount = siteScopedWorkers.filter((w) => w.estado === 'ACTIVO').length;
-  const inactiveCount = siteScopedWorkers.filter((w) => w.estado === 'INACTIVO').length;
+  const sedesEnVista = useMemo(
+    () => new Set(siteScopedWorkers.map((w) => String(w.sedeId || '').trim()).filter(Boolean)).size,
+    [siteScopedWorkers]
+  );
 
   return (
     <div className="space-y-6">
@@ -67,7 +70,7 @@ export const PersonnelMasterView: React.FC = () => {
             </h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Fuente centralizada de información de trabajadores de MG Consultores para todos los módulos SST.
+            Fuente centralizada de trabajadores activos de MG Consultores para todos los módulos SST.
           </p>
         </div>
 
@@ -94,18 +97,14 @@ export const PersonnelMasterView: React.FC = () => {
       </div>
 
       {/* KPI Counters Banner */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <span className="text-[11px] font-bold uppercase text-slate-500">Total en Maestro</span>
-          <p className="text-2xl font-black text-[#0A2958] mt-0.5">{siteScopedWorkers.length}</p>
+          <span className="text-[11px] font-bold uppercase text-emerald-600">Trabajadores Activos</span>
+          <p className="text-2xl font-black text-emerald-600 mt-0.5">{siteScopedWorkers.length}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <span className="text-[11px] font-bold uppercase text-emerald-600">Activos Operativos</span>
-          <p className="text-2xl font-black text-emerald-600 mt-0.5">{activeCount}</p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <span className="text-[11px] font-bold uppercase text-slate-400">Inactivos / Retirados</span>
-          <p className="text-2xl font-black text-slate-500 mt-0.5">{inactiveCount}</p>
+          <span className="text-[11px] font-bold uppercase text-slate-500">Sedes en Maestro</span>
+          <p className="text-2xl font-black text-[#0A2958] mt-0.5">{sedesEnVista}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
           <span className="text-[11px] font-bold uppercase text-blue-600">Filtrados en Vista</span>
@@ -149,16 +148,6 @@ export const PersonnelMasterView: React.FC = () => {
                 <span>Sede: {lockedSiteId}</span>
               </div>
             )}
-
-            <select
-              value={selectedEstado}
-              onChange={(e) => setSelectedEstado(e.target.value as any)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0A2958]"
-            >
-              <option value="TODOS">Todos los Estados</option>
-              <option value="ACTIVO">Solo Activos</option>
-              <option value="INACTIVO">Solo Inactivos</option>
-            </select>
           </div>
         </div>
       </div>
@@ -282,14 +271,6 @@ export const PersonnelMasterView: React.FC = () => {
                   <p className="font-semibold text-slate-700">{selectedWorker.cargo || selectedWorker.puesto}</p>
                 </div>
               </div>
-
-              {selectedWorker.estado === 'INACTIVO' && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                  <p className="font-bold">Historial de Retiro:</p>
-                  <p className="text-[11px] mt-0.5">Fecha retiro: {selectedWorker.fechaRetiro || 'Registrada en sistema'}</p>
-                  <p className="text-[11px]">Motivo: {selectedWorker.motivoRetiro || 'Desvinculación laboral'}</p>
-                </div>
-              )}
             </div>
 
             <div className="mt-5 flex justify-end">

@@ -86,7 +86,8 @@ export interface MasterImportDiff {
     changes: string[];
   }>;
   unchangedCount: number;
-  missingInFile: PersonnelWorker[]; // If full upload, candidates to mark as INACTIVO
+  missingInFile: PersonnelWorker[]; // If full upload, candidates to remove from active Maestro
+  retiredInFile?: PersonnelWorker[]; // Rows marked INACTIVO/RETIRADO in uploaded file to remove from Maestro
   validationErrors: Array<{ row: number; cedula?: string; error: string }>;
   isFullReplacement: boolean;
 }

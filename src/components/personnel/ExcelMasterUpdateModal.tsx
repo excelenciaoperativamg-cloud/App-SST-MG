@@ -86,10 +86,14 @@ export const ExcelMasterUpdateModal: React.FC<ExcelMasterUpdateModalProps> = ({
         storageService.bulkUpsertWorkers(workersToUpsert, auditUser);
       }
 
-      // 2. If full replacement and user confirmed inactive marking
+      // 2. Remove workers marked retired/inactive in file and missing workers when full replacement confirmed
+      const cedulasToRemove = new Set<string>();
+      (diff.retiredInFile || []).forEach((w) => cedulasToRemove.add(w.cedula));
       if (isFullReplacement && confirmInactive && diff.missingInFile.length > 0) {
-        const cedulasToMark = diff.missingInFile.map((w) => w.cedula);
-        storageService.markWorkersInactive(cedulasToMark, auditUser);
+        diff.missingInFile.forEach((w) => cedulasToRemove.add(w.cedula));
+      }
+      if (cedulasToRemove.size > 0) {
+        storageService.markWorkersInactive(Array.from(cedulasToRemove), auditUser);
       }
 
       onSuccess();
@@ -173,7 +177,7 @@ export const ExcelMasterUpdateModal: React.FC<ExcelMasterUpdateModalProps> = ({
                   <span className="text-xs font-bold text-slate-800">Carga Parcial / Novedades</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1 pl-5">
-                  Inserta nuevos trabajadores y actualiza existentes. <strong>NUNCA</strong> modifica ni desactiva trabajadores no presentes.
+                  Inserta nuevos trabajadores activos y actualiza existentes. <strong>NUNCA</strong> elimina trabajadores no presentes.
                 </p>
               </div>
 
@@ -196,7 +200,7 @@ export const ExcelMasterUpdateModal: React.FC<ExcelMasterUpdateModalProps> = ({
                   <span className="text-xs font-bold text-slate-800">Carga Completa del Maestro</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1 pl-5">
-                  El archivo contiene la totalidad de la nómina. Detecta y propone marcar como <strong>inactivos</strong> a los trabajadores ausentes.
+                  El archivo contiene la nómina activa actual. Detecta y propone <strong>retirar del Maestro</strong> a quienes ya no figuran (solo mantiene personal activo).
                 </p>
               </div>
             </div>
@@ -348,6 +352,12 @@ export const ExcelMasterUpdateModal: React.FC<ExcelMasterUpdateModalProps> = ({
                 </div>
               )}
 
+              {(diff.retiredInFile?.length || 0) > 0 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-[#0A2958]">
+                  Se detectaron <strong>{diff.retiredInFile?.length}</strong> personas con estado retirado/inactivo en el archivo; se excluirán del Maestro para mantener únicamente personal activo.
+                </div>
+              )}
+
               {/* Missing in file warning (Full mode) */}
               {isFullReplacement && diff.missingInFile.length > 0 && (
                 <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
@@ -361,9 +371,9 @@ export const ExcelMasterUpdateModal: React.FC<ExcelMasterUpdateModalProps> = ({
                     />
                     <label htmlFor="confirmInactive" className="text-xs text-amber-900 cursor-pointer">
                       <strong className="block text-amber-950">
-                        Confirmar marcación como INACTIVOS ({diff.missingInFile.length} trabajadores)
+                        Confirmar retiro del Maestro ({diff.missingInFile.length} trabajadores no presentes)
                       </strong>
-                      Se conservarán intactos todos los registros históricos, inspecciones y entregas asociadas. Ningún dato se eliminará físicamente.
+                      Se eliminarán del Maestro de Personal para conservar únicamente trabajadores activos. Los registros históricos, inspecciones y entregas asociadas se conservarán intactos.
                     </label>
                   </div>
                 </div>

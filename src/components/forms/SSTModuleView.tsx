@@ -350,6 +350,8 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
           return (
             nh === 'fecha' ||
             nh === 'fecha inspeccion' ||
+            nh === 'fecha la inspeccion' ||
+            nh === 'fecha de la inspeccion' ||
             nh === 'fecha registro' ||
             nh === 'marca temporal' ||
             nh === 'timestamp'
