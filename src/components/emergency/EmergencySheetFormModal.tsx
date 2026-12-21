@@ -36,6 +36,7 @@ import {
   isPuntoEncuentroSheetName,
   isSalidaEmergenciaSheetName,
   isBotiquinAlturasSheetName,
+  getBotiquinAlturasRequiredUnits,
   isBotiquinCasinoPorteriaSheetName,
   isBotiquinMipeMirfeSheetName,
   isAlarmasEmergenciaSheetName,
@@ -1035,14 +1036,25 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
 
               if (kind === 'evaluation') {
                 const normalizedEval = normalizeCumpleValue(val);
+                const requiredUnits = isBotiquinAlturasSheet
+                  ? getBotiquinAlturasRequiredUnits(header)
+                  : null;
                 return (
                   <div
                     key={header}
                     className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex flex-col justify-between gap-2.5"
                   >
-                    <label className="block font-bold text-[#0A2958] leading-snug">
-                      {formatFieldLabel(header)}
-                    </label>
+                    <div className="flex flex-wrap items-start justify-between gap-1.5">
+                      <label className="block font-bold text-[#0A2958] leading-snug">
+                        {formatFieldLabel(header)}
+                      </label>
+                      {requiredUnits !== null && (
+                        <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800 whitespace-nowrap shrink-0">
+                          Debe tener: {requiredUnits}{' '}
+                          {requiredUnits === 1 ? 'unidad' : 'unidades'}
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"

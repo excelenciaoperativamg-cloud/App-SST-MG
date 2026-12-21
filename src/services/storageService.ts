@@ -34,6 +34,7 @@ import {
   BrigadaConceptoEstado,
   BrigadaBotiquinIncentivo,
 } from '../types/brigada';
+import { EscaleraHojaVida, EscaleraInspeccionFormato } from '../types/alturas';
 import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
@@ -64,6 +65,8 @@ const KEYS = {
   BRIGADA_BOTIQUIN_INCENTIVO: 'mg_sst_brigada_botiquin_incentivo_v1',
   SST_RESPONSABLES: 'mg_sst_responsables_sst_v1',
   PLANES_ACCION: 'mg_sst_planes_accion_v1',
+  ALTURAS_HV_ESCALERAS: 'mg_sst_alturas_hv_escaleras_v1',
+  ALTURAS_INSPECCIONES_ESCALERA: 'mg_sst_alturas_inspecciones_escalera_v1',
 };
 
 const DEFAULT_PLANES_ACCION: string[] = [
@@ -2778,6 +2781,180 @@ export const storageService = {
       'Brigada - Entrega de Botiquín e Incentivo',
       id,
       `Eliminación de entrega de botiquín e incentivo de ${target.nombresApellidos} (N° ${target.numeroItem})`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- ALTURAS: HV ESCALERAS ----------------
+
+  getAlturasHVEscaleras(sedeId?: string): EscaleraHojaVida[] {
+    try {
+      const stored = localStorage.getItem(KEYS.ALTURAS_HV_ESCALERAS);
+      const list: EscaleraHojaVida[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      const target = sedeId.trim().toUpperCase();
+      return list.filter(
+        (item) =>
+          String(item.sedeId || '').trim().toUpperCase() === target ||
+          String(item.centroTrabajo || '').trim().toUpperCase().includes(target)
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveAlturasHVEscalera(
+    item: EscaleraHojaVida,
+    auditUser: { email: string; name: string }
+  ): EscaleraHojaVida {
+    const list = this.getAlturasHVEscaleras();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: EscaleraHojaVida = {
+      ...item,
+      identificador: item.identificador.trim(),
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.ALTURAS_HV_ESCALERAS, JSON.stringify(updated));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Alturas - HV Escaleras',
+      toSave.identificador || toSave.id,
+      `${index === -1 ? 'Creación' : 'Actualización'} de Hoja de Vida de escalera ${toSave.identificador}`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteAlturasHVEscalera(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getAlturasHVEscaleras();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.ALTURAS_HV_ESCALERAS, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Alturas - HV Escaleras',
+      target.identificador || id,
+      `Eliminación de Hoja de Vida de escalera ${target.identificador}`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- ALTURAS: INSPECCIÓN DE ESCALERA ----------------
+
+  getAlturasInspeccionesEscalera(sedeId?: string): EscaleraInspeccionFormato[] {
+    try {
+      const stored = localStorage.getItem(KEYS.ALTURAS_INSPECCIONES_ESCALERA);
+      const list: EscaleraInspeccionFormato[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      const target = sedeId.trim().toUpperCase();
+      return list.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === target
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveAlturasInspeccionEscalera(
+    item: EscaleraInspeccionFormato,
+    auditUser: { email: string; name: string }
+  ): EscaleraInspeccionFormato {
+    const list = this.getAlturasInspeccionesEscalera();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: EscaleraInspeccionFormato = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.ALTURAS_INSPECCIONES_ESCALERA, JSON.stringify(updated));
+
+    // Sincronizar automáticamente la última inspección en la HV vinculada (Sección 5)
+    if (toSave.escaleraId && toSave.fechaInspeccion) {
+      const hvs = this.getAlturasHVEscaleras();
+      const hvIdx = hvs.findIndex((h) => h.id === toSave.escaleraId);
+      if (hvIdx !== -1) {
+        const hv = hvs[hvIdx];
+        const inspId = `sync-${toSave.id}`;
+        const estado: 'APTO' | 'NO_APTO' | '' =
+          toSave.enOptimasCondiciones === 'SI'
+            ? 'APTO'
+            : toSave.enOptimasCondiciones === 'NO'
+            ? 'NO_APTO'
+            : '';
+        const newRow = {
+          id: inspId,
+          fecha: toSave.fechaInspeccion,
+          estado,
+          personaCompetente: toSave.responsableNombre || '',
+        };
+        const existingRowIdx = (hv.inspecciones || []).findIndex(
+          (r) => r.id === inspId
+        );
+        const nextInspList =
+          existingRowIdx === -1
+            ? [newRow, ...(hv.inspecciones || [])]
+            : hv.inspecciones.map((r, i) => (i === existingRowIdx ? newRow : r));
+        const nextHvs = [...hvs];
+        nextHvs[hvIdx] = { ...hv, inspecciones: nextInspList, updatedAt: now };
+        this.safeSetItem(KEYS.ALTURAS_HV_ESCALERAS, JSON.stringify(nextHvs));
+      }
+    }
+
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Alturas - Inspección de Escalera',
+      toSave.escaleraIdentificador || toSave.serial || toSave.id,
+      `${index === -1 ? 'Registro' : 'Actualización'} de inspección de escalera ${toSave.escaleraIdentificador || toSave.serial || ''} (${toSave.enOptimasCondiciones === 'SI' ? 'Apta' : toSave.enOptimasCondiciones === 'NO' ? 'No apta' : 'Pendiente'})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteAlturasInspeccionEscalera(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getAlturasInspeccionesEscalera();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.ALTURAS_INSPECCIONES_ESCALERA, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Alturas - Inspección de Escalera',
+      target.escaleraIdentificador || target.serial || id,
+      `Eliminación de inspección de escalera ${target.escaleraIdentificador || target.serial || id}`
     );
     this.notify();
     return true;

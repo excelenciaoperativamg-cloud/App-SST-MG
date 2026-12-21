@@ -10,6 +10,7 @@ import { PersonnelMasterView } from './components/personnel/PersonnelMasterView'
 import { SSTModuleView } from './components/forms/SSTModuleView';
 import { PESVModuleView } from './components/pesv/PESVModuleView';
 import { PESVPublicView } from './components/pesv/PESVPublicView';
+import { ModuleWorkspaceView } from './components/modules/ModuleWorkspaceView';
 import { Lock, Shield, ArrowRight } from 'lucide-react';
 import { googleDriveService } from './services/googleDriveService';
 import { offlineSyncService } from './services/offlineSyncService';
@@ -28,7 +29,7 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
         Este módulo y formulario se encuentran inactivos
       </h2>
       <p className="text-xs text-slate-500 mt-2 max-w-lg mx-auto leading-relaxed">
-        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Plan Emergencias</strong> y <strong>PESV (Movilidad Segura)</strong>. Los demás módulos se habilitarán progresivamente.
+        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Plan Emergencias</strong>, <strong>PESV (Movilidad Segura)</strong>, <strong>Alturas</strong> y <strong>MIPE</strong>. Los demás módulos se habilitarán progresivamente.
       </p>
       <div className="mt-6 flex items-center justify-center gap-3">
         <button
@@ -52,6 +53,7 @@ function MainApp() {
   const [activeView, setActiveView] = useState('dashboard_sst');
   const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
+  const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras'>('hv_escaleras');
 
   // Show the navigation menu first when opening or logging in on mobile
   React.useEffect(() => {
@@ -139,6 +141,12 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
+  const handleSelectAlturasSection = (section: 'hv_escaleras') => {
+    setActiveView('alturas');
+    setActiveAlturasSection(section);
+    setSidebarOpen(false);
+  };
+
   return (
     <div className="app-container flex h-screen w-full overflow-hidden bg-slate-50 font-sans text-slate-800 antialiased">
       {/* Skip to Main Content Link for Accessibility */}
@@ -157,6 +165,8 @@ function MainApp() {
         onNavigate={handleNavigate}
         activeEmergencySection={activeEmergencySection}
         onSelectEmergencySection={handleSelectEmergencySection}
+        activeAlturasSection={activeAlturasSection}
+        onSelectAlturasSection={handleSelectAlturasSection}
       />
 
       {/* Main Content Column */}
@@ -194,6 +204,30 @@ function MainApp() {
             )}
 
             {activeView === 'pesv' && <PESVModuleView />}
+
+            {activeView === 'alturas' && (
+              <ModuleWorkspaceView
+                moduleKey="alturas"
+                activeAlturasSection={activeAlturasSection}
+                onSelectAlturasSection={setActiveAlturasSection}
+                onOpenEmergencyForm={(subMenuId) => {
+                  setActiveView('emergencias');
+                  setActiveEmergencySection('inspecciones');
+                  setActiveEmergencySubMenuId(subMenuId);
+                }}
+              />
+            )}
+
+            {activeView === 'mipe' && (
+              <ModuleWorkspaceView
+                moduleKey="mipe"
+                onOpenEmergencyForm={(subMenuId) => {
+                  setActiveView('emergencias');
+                  setActiveEmergencySection('inspecciones');
+                  setActiveEmergencySubMenuId(subMenuId);
+                }}
+              />
+            )}
 
             {activeView === 'personnel' && user?.role === 'admin' && <PersonnelMasterView />}
 

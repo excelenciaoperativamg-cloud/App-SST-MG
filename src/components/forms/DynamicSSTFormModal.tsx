@@ -1363,10 +1363,18 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                       key={item.id}
                       className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5"
                     >
-                      <span className="font-medium text-slate-800">
-                        <strong className="text-[#0A2958] mr-1.5">{idx + 1}.</strong>
-                        {item.criterio}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="font-medium text-slate-800">
+                          <strong className="text-[#0A2958] mr-1.5">{idx + 1}.</strong>
+                          {item.criterio}
+                        </span>
+                        {item.unidadesRequeridas !== undefined && (
+                          <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800 whitespace-nowrap shrink-0">
+                            Debe tener: {item.unidadesRequeridas}{' '}
+                            {item.unidadesRequeridas === 1 ? 'unidad' : 'unidades'}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"

@@ -14,12 +14,16 @@ import {
   ShieldAlert,
   Radio,
   Navigation,
+  HardHat,
+  Sprout,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 
 type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
+type AlturasSectionKey = 'hv_escaleras';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -28,6 +32,8 @@ interface SidebarProps {
   onNavigate: (view: string) => void;
   activeEmergencySection?: EmergencySectionKey;
   onSelectEmergencySection?: (section: EmergencySectionKey) => void;
+  activeAlturasSection?: AlturasSectionKey;
+  onSelectAlturasSection?: (section: AlturasSectionKey) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -37,16 +43,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   activeEmergencySection = 'inspecciones',
   onSelectEmergencySection,
+  activeAlturasSection = 'hv_escaleras',
+  onSelectAlturasSection,
 }) => {
   const { user, logout } = useAuth();
   const { stats } = useSST();
   const [emergenciasExpanded, setEmergenciasExpanded] = useState(
     activeView === 'emergencias'
   );
+  const [alturasExpanded, setAlturasExpanded] = useState(
+    activeView === 'alturas'
+  );
 
   useEffect(() => {
     if (activeView === 'emergencias') {
       setEmergenciasExpanded(true);
+    }
+    if (activeView === 'alturas') {
+      setAlturasExpanded(true);
     }
   }, [activeView]);
 
@@ -279,6 +293,108 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
                   Activo
+                </span>
+              </button>
+
+              {/* Alturas - Trabajo Seguro en Alturas (Collapsible Submenu) */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setAlturasExpanded((prev) => !prev)}
+                  aria-expanded={alturasExpanded}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                    activeView === 'alturas'
+                      ? 'bg-white/20 text-white shadow-md ring-1 ring-sky-400/50'
+                      : 'text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <HardHat className="h-4 w-4 text-sky-300 flex-shrink-0" />
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight">Alturas</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">
+                        HV Escaleras
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                      Activo
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                        alturasExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {alturasExpanded && (
+                  <div className="pl-3 space-y-1 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSelectAlturasSection) {
+                          onSelectAlturasSection('hv_escaleras');
+                        } else {
+                          onNavigate('alturas');
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                        activeView === 'alturas' &&
+                        activeAlturasSection === 'hv_escaleras'
+                          ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                          : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileSpreadsheet
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'hv_escaleras'
+                              ? 'text-white'
+                              : 'text-sky-300'
+                          }`}
+                        />
+                        <span className="truncate">HV Escaleras</span>
+                      </div>
+                      <span
+                        className={`text-[10px] shrink-0 whitespace-nowrap ${
+                          activeView === 'alturas' &&
+                          activeAlturasSection === 'hv_escaleras'
+                            ? 'text-white/90 font-semibold'
+                            : 'text-emerald-300 font-semibold'
+                        }`}
+                      >
+                        Activo
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* MIPE - Manejo Integrado de Plagas y Enfermedades */}
+              <button
+                onClick={() => onNavigate('mipe')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                  activeView === 'mipe'
+                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
+                    : 'text-white bg-white/10 hover:bg-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Sprout className="h-4 w-4 text-lime-300 flex-shrink-0" />
+                  <div className="text-left min-w-0">
+                    <div className="leading-tight">MIPE</div>
+                    <div className="text-[11px] opacity-90 font-normal truncate">Plagas y Enfermedades</div>
+                  </div>
+                </div>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
+                  activeView === 'mipe'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
+                }`}>
+                  En construcción
                 </span>
               </button>
             </div>

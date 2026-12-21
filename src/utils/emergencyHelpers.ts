@@ -46,6 +46,62 @@ export const isBotiquinAlturasSheetName = (name: string): boolean => {
   return n.includes('botiquin') && n.includes('altura');
 };
 
+/**
+ * Returns the minimum required unit count for an item in Botiquín Alturas (Botiquín Tipo B)
+ * matched against a Google Drive sheet column header.
+ */
+export const getBotiquinAlturasRequiredUnits = (header: string): number | null => {
+  const n = normalizeEmergencyHeader(header);
+  if (!n) return null;
+
+  const rules: Array<[boolean, number]> = [
+    [n.includes('gasa') && n.includes('limpia'), 10],
+    [n.includes('gasa') && n.includes('esteril'), 10],
+    [n.includes('bajalengua') || n.includes('baja lengua'), 10],
+    [n.includes('cura'), 10],
+    [n.includes('isopo') || n.includes('hisopo'), 10],
+    [n.includes('toallita') && n.includes('alcohol'), 5],
+    [n.includes('toallita') && n.includes('isodin'), 5],
+    [n.includes('guante'), 4],
+    [n.includes('venda') && n.includes('elastica') && /\b5\b/.test(n), 4],
+    [n.includes('venda') && n.includes('elastica') && /\b10\b/.test(n), 4],
+    [n.includes('venda') && n.includes('elastica') && /\b15\b/.test(n), 4],
+    [n.includes('triangular'), 4],
+    [n.includes('tapaboca'), 4],
+    [n.includes('compresa'), 4],
+    [n.includes('jeringa'), 3],
+    [n.includes('venda') && n.includes('algodon'), 2],
+    [n.includes('bolsa') && n.includes('roja'), 2],
+    [n.includes('parche') && n.includes('ocular'), 2],
+    [n.includes('sabana') && (n.includes('emergencia') || n.includes('aluminio')), 2],
+    [n.includes('esparadrapo'), 1],
+    [n.includes('cinta') && n.includes('adhesiva'), 1],
+    [n.includes('solucion') && n.includes('salina'), 1],
+    [n.includes('solucion') && n.includes('ojos'), 1],
+    [n.includes('tensiometro'), 1],
+    [n.includes('fonendoscopio'), 1],
+    [n.includes('rcp'), 1],
+    [n.includes('linterna'), 1],
+    [n.includes('micropore'), 1],
+    [n.includes('torniquete'), 1],
+    [n.includes('gafa'), 1],
+    [n.includes('termometro'), 1],
+    [n.includes('camilla'), 1],
+    [n.includes('inmovilizador') && n.includes('superior'), 2],
+    [n.includes('ferula') && n.includes('superior'), 2],
+    [n.includes('inmovilizador') && n.includes('inferior'), 2],
+    [n.includes('ferula') && n.includes('inferior'), 2],
+    [n.includes('inmovilizador') && n.includes('cervical'), 1],
+    [n.includes('pito'), 1],
+    [n.includes('bvm') || n.includes('ambu'), 1],
+  ];
+
+  for (const [matched, units] of rules) {
+    if (matched) return units;
+  }
+  return null;
+};
+
 export const isBotiquinCasinoPorteriaSheetName = (name: string): boolean => {
   const n = normalizeEmergencyHeader(name);
   return n.includes('botiquin') && (n.includes('casino') || n.includes('porteria'));
