@@ -34,7 +34,13 @@ import {
   BrigadaConceptoEstado,
   BrigadaBotiquinIncentivo,
 } from '../types/brigada';
-import { EscaleraHojaVida, EscaleraInspeccionFormato } from '../types/alturas';
+import {
+  EscaleraHojaVida,
+  EscaleraInspeccionFormato,
+  PermisoTSARecord,
+  InspeccionTSAChecklistRecord,
+  TipoChecklistTSA,
+} from '../types/alturas';
 import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
@@ -64,10 +70,15 @@ const KEYS = {
   BRIGADA_CONCEPTOS: 'mg_sst_brigada_conceptos_v1',
   BRIGADA_BOTIQUIN_INCENTIVO: 'mg_sst_brigada_botiquin_incentivo_v1',
   SST_RESPONSABLES: 'mg_sst_responsables_sst_v1',
+  SST_RESPONSABLES_SEED_VERSION: 'mg_sst_responsables_seed_v',
   PLANES_ACCION: 'mg_sst_planes_accion_v1',
   ALTURAS_HV_ESCALERAS: 'mg_sst_alturas_hv_escaleras_v1',
   ALTURAS_INSPECCIONES_ESCALERA: 'mg_sst_alturas_inspecciones_escalera_v1',
+  ALTURAS_PERMISOS_TSA: 'mg_sst_alturas_permisos_tsa_v1',
+  ALTURAS_CHECKLISTS_TSA: 'mg_sst_alturas_checklists_tsa_v1',
 };
+
+const SST_RESPONSABLES_SEED_VERSION = '2026-12-21-v2';
 
 const DEFAULT_PLANES_ACCION: string[] = [
   'Limpieza',
@@ -946,6 +957,11 @@ export const storageService = {
     }
     if (!localStorage.getItem(KEYS.EPP_DELIVERIES)) {
       localStorage.setItem(KEYS.EPP_DELIVERIES, JSON.stringify(SEED_ENTREGA_EPP_MG));
+    }
+    if (localStorage.getItem(KEYS.SST_RESPONSABLES_SEED_VERSION) !== SST_RESPONSABLES_SEED_VERSION) {
+      this.safeSetItem(KEYS.SST_RESPONSABLES, JSON.stringify(DEFAULT_SST_RESPONSABLES));
+      this.safeSetItem(KEYS.EMERGENCY_RESPONSABLES, JSON.stringify([]));
+      this.safeSetItem(KEYS.SST_RESPONSABLES_SEED_VERSION, SST_RESPONSABLES_SEED_VERSION);
     }
   },
 
@@ -2246,11 +2262,8 @@ export const storageService = {
 
   setEmergencySheets(sheets: EmergencySheetData[]) {
     if (!Array.isArray(sheets)) return;
-    const respSheet = sheets.find((s) => s && this.isResponsablesSSTSheetName(s.sheetName));
-    if (respSheet) {
-      const parsedResp = this.parseResponsablesSSTFromSheet(respSheet);
-      this.safeSetItem(KEYS.EMERGENCY_RESPONSABLES, JSON.stringify(parsedResp));
-    }
+    // Se mantiene la lista curada en KEYS.SST_RESPONSABLES para no sobrescribir
+    // los responsables oficiales de inspección con hojas antiguas de Drive.
     const filtered = sheets.filter((s) => s && !this.isExcludedEmergencySheet(s.sheetName));
     this.saveEmergencySheetsWithQuotaFallback(filtered);
     this.notify();
@@ -2955,6 +2968,164 @@ export const storageService = {
       'Alturas - Inspección de Escalera',
       target.escaleraIdentificador || target.serial || id,
       `Eliminación de inspección de escalera ${target.escaleraIdentificador || target.serial || id}`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- ALTURAS: PERMISO TSA ----------------
+
+  getAlturasPermisosTSA(sedeId?: string): PermisoTSARecord[] {
+    try {
+      const stored = localStorage.getItem(KEYS.ALTURAS_PERMISOS_TSA);
+      const list: PermisoTSARecord[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      if (!sedeId || sedeId === 'TODAS') return list;
+      const target = sedeId.trim().toUpperCase();
+      return list.filter(
+        (item) => String(item.sedeId || '').trim().toUpperCase() === target
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveAlturasPermisoTSA(
+    item: PermisoTSARecord,
+    auditUser: { email: string; name: string }
+  ): PermisoTSARecord {
+    const list = this.getAlturasPermisosTSA();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: PermisoTSARecord = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.ALTURAS_PERMISOS_TSA, JSON.stringify(updated));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Alturas - Permiso TSA',
+      toSave.consecutivo || toSave.id,
+      `${index === -1 ? 'Emisión' : 'Actualización'} de Permiso TSA ${toSave.consecutivo || ''} (${toSave.sedeId || 'Sin sede'} - ${toSave.estado})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteAlturasPermisoTSA(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getAlturasPermisosTSA();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.ALTURAS_PERMISOS_TSA, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Alturas - Permiso TSA',
+      target.consecutivo || id,
+      `Eliminación de Permiso TSA ${target.consecutivo || id}`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- ALTURAS: LISTAS DE VERIFICACIÓN TSA ----------------
+
+  getAlturasChecklistsTSA(
+    tipoLista?: TipoChecklistTSA,
+    sedeId?: string
+  ): InspeccionTSAChecklistRecord[] {
+    try {
+      const stored = localStorage.getItem(KEYS.ALTURAS_CHECKLISTS_TSA);
+      const list: InspeccionTSAChecklistRecord[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter((item) => {
+        if (tipoLista && item.tipoLista !== tipoLista) return false;
+        if (sedeId && sedeId !== 'TODAS') {
+          return (
+            String(item.sedeId || '').trim().toUpperCase() ===
+            sedeId.trim().toUpperCase()
+          );
+        }
+        return true;
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  saveAlturasChecklistTSA(
+    item: InspeccionTSAChecklistRecord,
+    auditUser: { email: string; name: string }
+  ): InspeccionTSAChecklistRecord {
+    const list = this.getAlturasChecklistsTSA();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: InspeccionTSAChecklistRecord = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+
+    this.safeSetItem(KEYS.ALTURAS_CHECKLISTS_TSA, JSON.stringify(updated));
+    const moduleLabel =
+      toSave.tipoLista === 'invernaderos'
+        ? 'Alturas - Lista Invernaderos'
+        : 'Alturas - Lista Sistemas de Acceso';
+    const refLabel =
+      toSave.tipoLista === 'invernaderos'
+        ? toSave.bloqueInvernadero || toSave.area || toSave.id
+        : toSave.identificadorEquipo || toSave.serial || toSave.id;
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      moduleLabel,
+      refLabel,
+      `${index === -1 ? 'Registro' : 'Actualización'} de verificación (${toSave.enOptimasCondiciones === 'SI' ? 'Apto' : toSave.enOptimasCondiciones === 'NO' ? 'No apto' : 'Pendiente'})`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteAlturasChecklistTSA(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getAlturasChecklistsTSA();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.ALTURAS_CHECKLISTS_TSA, JSON.stringify(filtered));
+    const moduleLabel =
+      target.tipoLista === 'invernaderos'
+        ? 'Alturas - Lista Invernaderos'
+        : 'Alturas - Lista Sistemas de Acceso';
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      moduleLabel,
+      target.identificadorEquipo || target.bloqueInvernadero || id,
+      `Eliminación de verificación ${id}`
     );
     this.notify();
     return true;

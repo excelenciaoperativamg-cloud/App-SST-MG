@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   X,
   Save,
@@ -596,7 +597,7 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
                 />
                 <datalist id="alturas-sedes-list">
                   {sedes.map((s) => (
-                    <option key={s.id} value={`${s.codigo} - ${s.nombre}`} />
+                    <option key={s.id} value={formatSedeShort(s.codigo)} />
                   ))}
                 </datalist>
               </div>

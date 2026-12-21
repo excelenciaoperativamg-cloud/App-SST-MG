@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   Plus,
   Search,
@@ -358,7 +359,7 @@ export const HVEscalerasView: React.FC = () => {
               {!lockedSede && <option value="TODAS">Todas las sedes</option>}
               {sedes.map((s) => (
                 <option key={s.id} value={s.codigo}>
-                  {s.codigo} - {s.nombre}
+                  {formatSedeShort(s.codigo)}
                 </option>
               ))}
             </select>

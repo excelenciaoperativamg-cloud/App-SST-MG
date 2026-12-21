@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
-import { INITIAL_SEDES, SST_MODULES } from '../../config/constants';
+import { INITIAL_SEDES, SST_MODULES, formatSedeShort } from '../../config/constants';
 import { storageService } from '../../services/storageService';
 import { EntregaEPPMGRecord, formatCOP } from '../../types/epp';
 import { EmergencySheetData } from '../../types/emergency';
@@ -278,7 +278,7 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
                   </option>
                   {sedes.map((s) => (
                     <option key={s.id} value={s.id} className="text-slate-900">
-                      {s.codigo}
+                      {formatSedeShort(s.codigo)}
                     </option>
                   ))}
                 </select>

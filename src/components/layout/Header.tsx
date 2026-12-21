@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
-import { ROLES, INITIAL_SEDES } from '../../config/constants';
+import { ROLES, INITIAL_SEDES, formatSedeShort } from '../../config/constants';
 import { googleDriveService } from '../../services/googleDriveService';
 import { offlineSyncService } from '../../services/offlineSyncService';
 import { MGLogo } from '../common/MGLogo';
@@ -60,7 +60,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
               <option value="TODAS">🏢 TODAS LAS SEDES (Acceso Total Admin)</option>
               {INITIAL_SEDES.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.codigo}
+                  {formatSedeShort(s.codigo)}
                 </option>
               ))}
             </select>

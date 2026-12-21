@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { formatSedeShort } from '../../../config/constants';
 import {
   X,
   Search,
@@ -428,7 +429,7 @@ export const BrigadaBotiquinIncentivoModal: React.FC<BrigadaBotiquinIncentivoMod
               >
                 {availableSedes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.codigo} — {s.nombre}
+                    {formatSedeShort(s.codigo)}
                   </option>
                 ))}
               </select>

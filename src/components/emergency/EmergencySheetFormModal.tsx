@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   Camera,
   Flame,
@@ -310,10 +311,10 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
   const isAlwaysVisiblePhotoHeader = (header: string): boolean => {
     const n = normalizeEmergencyHeader(header);
     if (isMandatoryPhotoHeader(header)) return true;
+    if (isSalidaEmergenciaSheet) return false;
     if (/^\d+\s*\.?\s*(foto|fotografia|imagen)/.test(n)) return true;
     if (
       (isPuntoEncuentroSheet ||
-        isSalidaEmergenciaSheet ||
         isBotiquinAlturasSheet ||
         isBotiquinCasinoPorteriaSheet ||
         isBotiquinMipeMirfeSheet ||
@@ -924,6 +925,7 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                 const linkedEvalHeader = imageToEvaluationMap[header] ?? null;
                 const alwaysVisible = isAlwaysVisiblePhotoHeader(header);
                 const mandatoryPhoto = isMandatoryPhotoHeader(header);
+                if (isSalidaEmergenciaSheet && !mandatoryPhoto) return null;
                 const shouldShowPhoto = alwaysVisible
                   ? true
                   : linkedEvalHeader
@@ -1232,11 +1234,11 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                       >
                         {!scopedSiteId && <option value="">Seleccionar Sede...</option>}
                         {val && !knownIds.has(val) && !scopedSiteId && (
-                          <option value={val}>{val}</option>
+                          <option value={val}>{formatSedeShort(val)}</option>
                         )}
                         {availableSedes.map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.codigo}
+                            {formatSedeShort(s.codigo)}
                           </option>
                         ))}
                       </select>
@@ -1420,7 +1422,6 @@ export const EmergencySheetFormModal: React.FC<EmergencySheetFormModalProps> = (
                         {scopedResponsables.map((resp) => (
                           <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
                             {resp.nombre}
-                            {resp.cargo ? ` — ${resp.cargo}` : ''}
                           </option>
                         ))}
                       </select>

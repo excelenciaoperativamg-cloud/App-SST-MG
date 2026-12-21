@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   X,
   Save,
@@ -6,7 +7,6 @@ import {
   AlertCircle,
   CheckCircle2,
   XCircle,
-  UserCheck,
   ClipboardCheck,
 } from 'lucide-react';
 import {
@@ -55,12 +55,11 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
   onPreviewPdf,
 }) => {
   const { user } = useAuth();
-  const { sedes, workers } = useSST();
+  const { sedes } = useSST();
 
   const [escalerasHV, setEscalerasHV] = useState<EscaleraHojaVida[]>([]);
-  const activeWorkers = useMemo(
-    () => workers.filter((w) => w.estado === 'ACTIVO'),
-    [workers]
+  const [allResponsables, setAllResponsables] = useState(() =>
+    storageService.getEmergencyResponsablesBySede('TODAS')
   );
 
   // Header metadata
@@ -93,13 +92,21 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
   const [observacionesGenerales, setObservacionesGenerales] = useState('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [workerSuggestionsOpen, setWorkerSuggestionsOpen] = useState(false);
+
+  useEffect(() => {
+    const refreshResp = () => {
+      setAllResponsables(storageService.getEmergencyResponsablesBySede('TODAS'));
+    };
+    refreshResp();
+    window.addEventListener('mg-sst-data-change', refreshResp);
+    return () => window.removeEventListener('mg-sst-data-change', refreshResp);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
-    setWorkerSuggestionsOpen(false);
     setEscalerasHV(storageService.getAlturasHVEscaleras());
+    setAllResponsables(storageService.getEmergencyResponsablesBySede('TODAS'));
 
     if (recordToEdit) {
       setVersionDocumento(recordToEdit.versionDocumento || 'Versión 1');
@@ -148,17 +155,35 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
     }
   }, [isOpen, recordToEdit, defaultSedeId, user]);
 
-  const filteredWorkers = useMemo(() => {
+  const responsablesForSede = useMemo(() => {
+    const resolvedTarget = storageService.resolveEmergencySedeCode(sedeId || '').toUpperCase();
+    if (!resolvedTarget || resolvedTarget === 'TODAS') {
+      return allResponsables;
+    }
+    return allResponsables.filter((item) => {
+      const itemSede = storageService
+        .resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '')
+        .toUpperCase();
+      return itemSede === resolvedTarget || itemSede === 'TODAS' || !itemSede;
+    });
+  }, [allResponsables, sedeId]);
+
+  const groupedResponsables = useMemo(() => {
+    const groups: Record<string, typeof allResponsables> = {};
+    allResponsables.forEach((item) => {
+      const code = storageService.resolveEmergencySedeCode(item.sedeId || item.sedeRaw || '').toUpperCase() || 'OTRAS';
+      if (!groups[code]) groups[code] = [];
+      groups[code].push(item);
+    });
+    return groups;
+  }, [allResponsables]);
+
+  const hasCurrentResponsableInList = useMemo(() => {
     const q = responsableNombre.trim().toLowerCase();
-    if (!q) return activeWorkers.slice(0, 8);
-    return activeWorkers
-      .filter(
-        (w) =>
-          w.nombre.toLowerCase().includes(q) ||
-          w.cedula.toLowerCase().includes(q)
-      )
-      .slice(0, 8);
-  }, [activeWorkers, responsableNombre]);
+    if (!q) return true;
+    const pool = sedeId ? responsablesForSede : allResponsables;
+    return pool.some((item) => item.nombre.trim().toLowerCase() === q);
+  }, [responsableNombre, sedeId, responsablesForSede, allResponsables]);
 
   const summary = useMemo(() => {
     let si = 0;
@@ -196,16 +221,14 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
     if (hv.area && !area) setArea(hv.area);
   };
 
-  const handleSelectWorker = (worker: {
-    nombre: string;
-    cargo?: string;
-    puesto: string;
-    area?: string;
-  }) => {
-    setResponsableNombre(worker.nombre);
-    setCargo(worker.cargo || worker.puesto || '');
-    if (worker.area && !area) setArea(worker.area);
-    setWorkerSuggestionsOpen(false);
+  const handleSelectResponsable = (selectedName: string) => {
+    setResponsableNombre(selectedName);
+    if (!selectedName) return;
+    const pool = sedeId ? responsablesForSede : allResponsables;
+    const matched = pool.find((item) => item.nombre === selectedName);
+    if (matched?.cargo && !cargo.trim()) {
+      setCargo(matched.cargo);
+    }
   };
 
   const setItemResponse = (id: string, respuesta: RespuestaInspeccionEscalera) => {
@@ -382,7 +405,7 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
                 <option value="">Selecciona sede...</option>
                 {sedes.map((s) => (
                   <option key={s.id} value={s.codigo}>
-                    {s.codigo} - {s.nombre}
+                    {formatSedeShort(s.codigo)}
                   </option>
                 ))}
               </select>
@@ -403,54 +426,41 @@ export const InspeccionEscaleraModal: React.FC<InspeccionEscaleraModalProps> = (
                 />
               </div>
 
-              <div className="relative lg:col-span-2">
+              <div className="lg:col-span-2">
                 <label className={labelCls}>
                   Nombre del responsable de la inspección{' '}
                   <span className="text-red-600">*</span>
                 </label>
-                <input
-                  type="text"
+                <select
                   required
                   value={responsableNombre}
-                  onFocus={() => setWorkerSuggestionsOpen(true)}
-                  onBlur={() =>
-                    setTimeout(() => setWorkerSuggestionsOpen(false), 160)
-                  }
-                  onChange={(e) => {
-                    setResponsableNombre(e.target.value);
-                    setWorkerSuggestionsOpen(true);
-                  }}
-                  placeholder="Busca en el maestro de personal activo o escribe el nombre"
+                  onChange={(e) => handleSelectResponsable(e.target.value)}
                   className={inputCls}
-                />
-                {workerSuggestionsOpen && filteredWorkers.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
-                    {filteredWorkers.map((w) => (
-                      <button
-                        key={w.id}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          handleSelectWorker(w);
-                        }}
-                        className="w-full px-3 py-2 text-left hover:bg-emerald-50 border-b border-slate-100 last:border-b-0 flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
-                            <UserCheck className="w-3.5 h-3.5 text-[#008C56] shrink-0" />
-                            <span>{w.nombre}</span>
-                          </div>
-                          <div className="text-[10px] text-slate-500 truncate">
-                            C.C. {w.cedula} · {w.cargo || w.puesto}
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-semibold text-slate-400 shrink-0">
-                          {w.sedeId}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                >
+                  <option value="">
+                    {sedeId
+                      ? `Seleccionar responsable (${storageService.resolveEmergencySedeCode(sedeId).replace('MG-', 'Sede ')})...`
+                      : 'Seleccionar responsable de la inspección...'}
+                  </option>
+                  {!hasCurrentResponsableInList && responsableNombre && (
+                    <option value={responsableNombre}>{responsableNombre}</option>
+                  )}
+                  {sedeId
+                    ? responsablesForSede.map((item, idx) => (
+                        <option key={`${item.sedeId}-${item.nombre}-${idx}`} value={item.nombre}>
+                          {item.nombre}
+                        </option>
+                      ))
+                    : Object.entries(groupedResponsables).map(([code, list]) => (
+                        <optgroup key={code} label={code.replace('MG-', 'Sede ')}>
+                          {list.map((item, idx) => (
+                            <option key={`${code}-${item.nombre}-${idx}`} value={item.nombre}>
+                              {item.nombre}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                </select>
               </div>
 
               <div>

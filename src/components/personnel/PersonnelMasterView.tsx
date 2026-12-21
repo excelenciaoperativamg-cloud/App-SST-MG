@@ -9,7 +9,7 @@ import {
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
 import { exportService } from '../../services/exportService';
-import { INITIAL_SEDES } from '../../config/constants';
+import { INITIAL_SEDES, formatSedeShort } from '../../config/constants';
 import { PersonnelWorker } from '../../types';
 import { ExcelMasterUpdateModal } from './ExcelMasterUpdateModal';
 
@@ -138,7 +138,7 @@ export const PersonnelMasterView: React.FC = () => {
                 <option value="TODAS">Todas las Sedes</option>
                 {INITIAL_SEDES.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.codigo}
+                    {formatSedeShort(s.codigo)}
                   </option>
                 ))}
               </select>

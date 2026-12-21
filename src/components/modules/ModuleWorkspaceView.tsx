@@ -1,9 +1,10 @@
 import React from 'react';
-import { HardHat, Sprout, Wrench, ArrowRight, FileSpreadsheet } from 'lucide-react';
+import { HardHat, Sprout, Wrench, ArrowRight, FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import { HVEscalerasView } from '../alturas/HVEscalerasView';
+import { PermisoTSAView } from '../alturas/PermisoTSAView';
 
 export type DedicatedModuleKey = 'alturas' | 'mipe';
-export type AlturasSectionKey = 'hv_escaleras';
+export type AlturasSectionKey = 'hv_escaleras' | 'permiso_tsa';
 
 interface ModuleWorkspaceViewProps {
   moduleKey: DedicatedModuleKey;
@@ -147,9 +148,22 @@ export const ModuleWorkspaceView: React.FC<ModuleWorkspaceViewProps> = ({
               <FileSpreadsheet className="w-4 h-4" />
               <span>HV Escaleras</span>
             </button>
+            <button
+              type="button"
+              onClick={() => onSelectAlturasSection?.('permiso_tsa')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all cursor-pointer ${
+                activeAlturasSection === 'permiso_tsa'
+                  ? 'bg-[#0A2958] text-white shadow-sm'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Permiso TSA</span>
+            </button>
           </div>
 
           {activeAlturasSection === 'hv_escaleras' && <HVEscalerasView />}
+          {activeAlturasSection === 'permiso_tsa' && <PermisoTSAView />}
         </div>
       ) : (
         /* MIPE Under-Construction Panel */

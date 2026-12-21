@@ -17,13 +17,14 @@ import {
   HardHat,
   Sprout,
   FileSpreadsheet,
+  ShieldCheck,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 
 type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
-type AlturasSectionKey = 'hv_escaleras';
+type AlturasSectionKey = 'hv_escaleras' | 'permiso_tsa';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -313,7 +314,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="text-left min-w-0">
                       <div className="leading-tight">Alturas</div>
                       <div className="text-[11px] opacity-90 font-normal truncate">
-                        HV Escaleras
+                        HV Escaleras · Permiso TSA
                       </div>
                     </div>
                   </div>
@@ -362,6 +363,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         className={`text-[10px] shrink-0 whitespace-nowrap ${
                           activeView === 'alturas' &&
                           activeAlturasSection === 'hv_escaleras'
+                            ? 'text-white/90 font-semibold'
+                            : 'text-emerald-300 font-semibold'
+                        }`}
+                      >
+                        Activo
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSelectAlturasSection) {
+                          onSelectAlturasSection('permiso_tsa');
+                        } else {
+                          onNavigate('alturas');
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                        activeView === 'alturas' &&
+                        activeAlturasSection === 'permiso_tsa'
+                          ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                          : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ShieldCheck
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'permiso_tsa'
+                              ? 'text-white'
+                              : 'text-emerald-300'
+                          }`}
+                        />
+                        <span className="truncate">Permiso TSA</span>
+                      </div>
+                      <span
+                        className={`text-[10px] shrink-0 whitespace-nowrap ${
+                          activeView === 'alturas' &&
+                          activeAlturasSection === 'permiso_tsa'
                             ? 'text-white/90 font-semibold'
                             : 'text-emerald-300 font-semibold'
                         }`}

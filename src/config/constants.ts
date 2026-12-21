@@ -35,6 +35,13 @@ export const INITIAL_SEDES: Sede[] = [
   { id: 'MG-ER', codigo: 'MG-ER', nombre: 'Sede El Retiro', ciudad: 'El Retiro', direccion: 'Sector Las Palmas', activa: true },
 ];
 
+export const formatSedeShort = (value?: string): string => {
+  const s = String(value || '').trim().toUpperCase();
+  if (!s) return '';
+  if (s.startsWith('MG-') && s.length > 3) return s.slice(3);
+  return s;
+};
+
 export const INITIAL_SUPERVISORES: Supervisor[] = [
   { id: 'sup-real-1', sedeId: 'MG-HA', area: 'MIPE', supervisor: 'JERSSON SUAREZ', cargo: 'SUPERVISOR' },
   { id: 'sup-real-2', sedeId: 'MG-HA', area: 'GYPSO', supervisor: 'JULIO LOPEZ', cargo: 'SUPERVISOR' },

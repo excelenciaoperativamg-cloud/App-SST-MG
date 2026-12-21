@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   Shield,
   Plus,
@@ -474,7 +475,7 @@ export const EPPDeliveryModuleView: React.FC = () => {
                 <option value="TODAS">🏢 Todas las Sedes (Admin General)</option>
                 {sedes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.id}
+                    {formatSedeShort(s.id)}
                   </option>
                 ))}
               </select>

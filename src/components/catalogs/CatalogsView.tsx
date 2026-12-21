@@ -16,6 +16,7 @@ import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
 import { Sede, Supervisor, EPS, ARL } from '../../types';
 import { storageService } from '../../services/storageService';
+import { formatSedeShort } from '../../config/constants';
 
 export const CatalogsView: React.FC = () => {
   const { sedes, supervisores, epsList, arlList } = useSST();
@@ -369,7 +370,7 @@ export const CatalogsView: React.FC = () => {
                 >
                   {sedes.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.codigo}
+                      {formatSedeShort(s.codigo)}
                     </option>
                   ))}
                 </select>

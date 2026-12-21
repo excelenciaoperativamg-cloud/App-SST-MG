@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { isFirebaseConfigured } from '../../config/firebase';
-import { ROLES, INITIAL_SEDES } from '../../config/constants';
+import { ROLES, INITIAL_SEDES, formatSedeShort } from '../../config/constants';
 import { Role } from '../../types';
 import { googleDriveService, TARGET_DRIVE_FOLDER } from '../../services/googleDriveService';
 import { AppsScriptConnectionModal } from '../epp/AppsScriptConnectionModal';
@@ -528,7 +528,7 @@ git push -u origin main`}
                   <option value="TODAS">TODAS LAS SEDES</option>
                   {INITIAL_SEDES.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.codigo}
+                      {formatSedeShort(s.codigo)}
                     </option>
                   ))}
                 </select>

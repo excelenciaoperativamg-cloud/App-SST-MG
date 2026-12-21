@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
-import { SST_MODULES, INITIAL_SEDES } from '../../config/constants';
+import { SST_MODULES, INITIAL_SEDES, formatSedeShort } from '../../config/constants';
 import { exportService } from '../../services/exportService';
 import { storageService } from '../../services/storageService';
 import { googleDriveService } from '../../services/googleDriveService';
@@ -1176,7 +1176,7 @@ export const SSTModuleView: React.FC<SSTModuleViewProps> = ({
                   <option value="TODAS">Todas las Sedes</option>
                   {INITIAL_SEDES.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.codigo}
+                      {formatSedeShort(s.codigo)}
                     </option>
                   ))}
                 </select>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { formatSedeShort } from '../../config/constants';
 import {
   X,
   Shield,
@@ -837,7 +838,7 @@ export const EPPDeliveryFormModal: React.FC<EPPDeliveryFormModalProps> = ({
                 >
                   {availableSedes.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.id}
+                      {formatSedeShort(s.id)}
                     </option>
                   ))}
                 </select>

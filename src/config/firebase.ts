@@ -10,8 +10,7 @@ import {
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   Firestore,
   doc,
   getDocFromServer,
@@ -104,9 +103,7 @@ if (isFirebaseConfigured) {
           app,
           {
             experimentalForceLongPolling: true,
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
+            localCache: memoryLocalCache(),
           },
           dbId
         );

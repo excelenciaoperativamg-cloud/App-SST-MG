@@ -53,7 +53,7 @@ function MainApp() {
   const [activeView, setActiveView] = useState('dashboard_sst');
   const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
-  const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras'>('hv_escaleras');
+  const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras' | 'permiso_tsa'>('hv_escaleras');
 
   // Show the navigation menu first when opening or logging in on mobile
   React.useEffect(() => {
@@ -141,7 +141,7 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
-  const handleSelectAlturasSection = (section: 'hv_escaleras') => {
+  const handleSelectAlturasSection = (section: 'hv_escaleras' | 'permiso_tsa') => {
     setActiveView('alturas');
     setActiveAlturasSection(section);
     setSidebarOpen(false);

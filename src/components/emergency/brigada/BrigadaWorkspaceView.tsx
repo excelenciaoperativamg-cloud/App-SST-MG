@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { formatSedeShort } from '../../../config/constants';
 import {
   Users,
   ClipboardSignature,
@@ -523,7 +524,7 @@ export const BrigadaWorkspaceView: React.FC = () => {
           {!lockedSede && <option value="TODAS">Todas las Sedes</option>}
           {sedes.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.codigo} — {s.nombre}
+              {formatSedeShort(s.codigo)}
             </option>
           ))}
         </select>

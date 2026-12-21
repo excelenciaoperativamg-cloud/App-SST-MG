@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
-import { INITIAL_SEDES, SST_MODULES } from '../../config/constants';
+import { INITIAL_SEDES, SST_MODULES, formatSedeShort } from '../../config/constants';
 import { CHECKLIST_STANDARDS } from '../../config/checklistStandards';
 import { CATALOGO_AREAS } from '../../types/epp';
 import { storageService } from '../../services/storageService';
@@ -604,7 +604,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                 },
               ]
             : []),
-          ...(foto1
+          ...(!isSalidaEmergencias && foto1
             ? [
                 {
                   id: 'pe-foto-1',
@@ -616,7 +616,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                 },
               ]
             : []),
-          ...(foto2
+          ...(!isSalidaEmergencias && foto2
             ? [
                 {
                   id: 'pe-foto-2',
@@ -742,8 +742,12 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
             ? {
                 ubicacion: area.trim(),
                 fotografiaObligatoria: fotoObligatoria,
-                fotografia1: foto1 || '',
-                fotografia2: foto2 || '',
+                ...(!isSalidaEmergencias
+                  ? {
+                      fotografia1: foto1 || '',
+                      fotografia2: foto2 || '',
+                    }
+                  : {}),
                 firma: firmaInspeccion || '',
               }
             : {}),
@@ -1011,7 +1015,7 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
               >
                 {(availableSedes.length > 0 ? availableSedes : INITIAL_SEDES).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.codigo}
+                    {formatSedeShort(s.codigo)}
                   </option>
                 ))}
               </select>
@@ -1168,7 +1172,6 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                     {extintoresResponsables.map((resp) => (
                       <option key={`${resp.sedeId}-${resp.nombre}`} value={resp.nombre}>
                         {resp.nombre}
-                        {resp.cargo ? ` — ${resp.cargo}` : ''}
                       </option>
                     ))}
                   </select>
@@ -1916,20 +1919,24 @@ export const DynamicSSTFormModal: React.FC<DynamicSSTFormModalProps> = ({
                   value: fotoObligatoria,
                   setter: setFotoObligatoria,
                 },
-                {
-                  key: 'foto1',
-                  label: '1. Fotografía',
-                  required: false,
-                  value: foto1,
-                  setter: setFoto1,
-                },
-                {
-                  key: 'foto2',
-                  label: '2. Fotografía',
-                  required: false,
-                  value: foto2,
-                  setter: setFoto2,
-                },
+                ...(!isSalidaEmergencias
+                  ? [
+                      {
+                        key: 'foto1',
+                        label: '1. Fotografía',
+                        required: false,
+                        value: foto1,
+                        setter: setFoto1,
+                      },
+                      {
+                        key: 'foto2',
+                        label: '2. Fotografía',
+                        required: false,
+                        value: foto2,
+                        setter: setFoto2,
+                      },
+                    ]
+                  : []),
               ].map((slot) => (
                 <div
                   key={slot.key}

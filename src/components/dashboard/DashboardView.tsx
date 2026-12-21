@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
-import { INITIAL_SEDES, SST_MODULES } from '../../config/constants';
+import { INITIAL_SEDES, SST_MODULES, formatSedeShort } from '../../config/constants';
 import { SSTRecord, MenuModuleConfig } from '../../types';
 import { ModuleCard } from '../common/ModuleCard';
 import { SubmenuPickerModal } from '../common/SubmenuPickerModal';
@@ -190,7 +190,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <option value="TODAS">Todas las Sedes</option>
               {INITIAL_SEDES.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.codigo}
+                  {formatSedeShort(s.codigo)}
                 </option>
               ))}
             </select>
