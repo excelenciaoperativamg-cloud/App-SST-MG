@@ -10,6 +10,17 @@ import { AppUser, INITIAL_APP_USERS } from '../config/users';
 import { Role, SSTRecord, SSTRecordStatus } from '../types';
 import { EntregaEPPMGRecord } from '../types/epp';
 import { EmergencySheetData, EmergencySheetRow } from '../types/emergency';
+import {
+  CondicionInseguraRecord,
+  CONDICIONES_INSEGURAS_HEADERS,
+  condicionToSheetRowValues,
+  getIsoWeekNumber,
+  getMonthNameEs,
+  getYearFromIso,
+  normalizeSheetDateToIso,
+  normalizeTextKey,
+} from '../types/condicionesInseguras';
+import { formatSedeShort } from '../config/constants';
 import { auditService } from './auditService';
 import { storageService } from './storageService';
 import { pesvDriveService } from './pesvDriveService';
@@ -19,6 +30,10 @@ const EMERGENCY_APPS_SCRIPT_STORAGE_KEY = 'mg_sst_emergency_apps_script_url';
 const EMERGENCY_SPREADSHEET_ID_KEY = 'mg_sst_emergency_spreadsheet_id';
 const EMERGENCY_SPREADSHEET_NAME_KEY = 'mg_sst_emergency_spreadsheet_name';
 const EMERGENCY_LAST_SYNC_KEY = 'mg_sst_emergency_last_sync';
+const OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY = 'mg_sst_otras_inspecciones_spreadsheet_id';
+const OTRAS_INSPECCIONES_SPREADSHEET_NAME_KEY = 'mg_sst_otras_inspecciones_spreadsheet_name';
+const CONDICIONES_INSEGURAS_LAST_SYNC_KEY = 'mg_sst_condiciones_inseguras_last_sync';
+const CONDICIONES_INSEGURAS_SHEET_NAME = 'Condiciones Inseguras';
 
 function cleanEnvValue(val: unknown): string {
   return String(val || '')
@@ -91,6 +106,16 @@ let inFlightSstSync: Promise<{
   needsConfig?: boolean;
 }> | null = null;
 let lastSstSyncSuccessAt = 0;
+
+let inFlightCondicionesSync: Promise<{
+  success: boolean;
+  spreadsheetId?: string;
+  spreadsheetName?: string;
+  records: CondicionInseguraRecord[];
+  message: string;
+  needsConfig?: boolean;
+}> | null = null;
+let lastCondicionesSyncSuccessAt = 0;
 
 let inFlightAllSync: Promise<{ success: boolean; message: string }> | null = null;
 let lastAllSyncSuccessAt = 0;
@@ -2065,6 +2090,525 @@ export const googleDriveService = {
     }
   },
 
+  // ============================================================================
+  // PERSONAL - CONDICIONES INSEGURAS ("Otras inspecciones" / "Condiciones Inseguras")
+  // ============================================================================
+
+  getOtrasInspeccionesSpreadsheetId(): string {
+    const stored = cleanEnvValue(localStorage.getItem(OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY));
+    const envId = cleanEnvValue((import.meta as any).env?.VITE_OTRAS_INSPECCIONES_SPREADSHEET_ID);
+    return extractSpreadsheetId(stored || envId || '');
+  },
+
+  setOtrasInspeccionesSpreadsheetId(inputOrId: string): void {
+    const cleanId = extractSpreadsheetId(inputOrId);
+    if (cleanId) {
+      localStorage.setItem(OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY, cleanId);
+    } else {
+      localStorage.removeItem(OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY);
+    }
+  },
+
+  getOtrasInspeccionesSpreadsheetName(): string {
+    return (
+      localStorage.getItem(OTRAS_INSPECCIONES_SPREADSHEET_NAME_KEY) ||
+      'Otras Inspecciones'
+    );
+  },
+
+  getEffectiveCondicionesAppsScriptUrl(): string {
+    // Prioriza el Script Unificado principal (Entrega Epp´s MG) para evitar caer en el script exclusivo de Emergencias
+    return this.getAppsScriptUrl() || this.getEmergencyAppsScriptUrl();
+  },
+
+  getCondicionesInsegurasLastSyncTime(): string | null {
+    return localStorage.getItem(CONDICIONES_INSEGURAS_LAST_SYNC_KEY);
+  },
+
+  isCondicionesDriveConfigured(): boolean {
+    return (
+      Boolean(this.getEffectiveCondicionesAppsScriptUrl()?.startsWith('https://script.google.com/')) ||
+      this.isAuthenticated()
+    );
+  },
+
+  async findOtrasInspeccionesFileOAuth(): Promise<DriveFileInfo | null> {
+    if (!cachedAccessToken) return null;
+    const savedId = this.getOtrasInspeccionesSpreadsheetId();
+    if (savedId) {
+      return {
+        id: savedId,
+        name: this.getOtrasInspeccionesSpreadsheetName(),
+        mimeType: 'application/vnd.google-apps.spreadsheet',
+      };
+    }
+
+    const folderFiles = await this.listFilesInFolder(TARGET_DRIVE_FOLDER.id).catch(() => []);
+    const matchInFolder = folderFiles.find((f) => {
+      const n = normalizeTextKey(f.name);
+      return (
+        f.mimeType === 'application/vnd.google-apps.spreadsheet' &&
+        (n.includes('otras inspecciones') || (n.includes('otras') && n.includes('inspeccion')))
+      );
+    });
+    if (matchInFolder) return matchInFolder;
+
+    const query = encodeURIComponent(
+      `name contains 'Otras' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`
+    );
+    const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType)&pageSize=15`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${cachedAccessToken}` } });
+    if (res.ok) {
+      const data = await res.json();
+      const files: DriveFileInfo[] = data.files || [];
+      const exact = files.find((f) => normalizeTextKey(f.name).includes('otras inspecciones'));
+      if (exact) return exact;
+      const partial = files.find((f) => normalizeTextKey(f.name).includes('inspeccion'));
+      if (partial) return partial;
+    }
+
+    return null;
+  },
+
+  parseCondicionesSheetRows(allRows: any[][]): CondicionInseguraRecord[] {
+    if (!Array.isArray(allRows) || allRows.length < 2) return [];
+    const headers = allRows[0].map((h) => String(h || '').trim());
+    const findIdx = (candidates: string[]): number => {
+      const normCandidates = candidates.map(normalizeTextKey);
+      return headers.findIndex((h) => normCandidates.includes(normalizeTextKey(h)));
+    };
+
+    const idxId = findIdx(['Id_Reporte', 'Id Reporte', 'ID']);
+    const idxFecha = findIdx(['Fecha']);
+    const idxAnio = findIdx(['Año', 'Anio', 'Ano']);
+    const idxMes = findIdx(['Mes']);
+    const idxSemana = findIdx(['Semana']);
+    const idxHora = findIdx(['Hora']);
+    const idxCargo = findIdx(['Cargo']);
+    const idxSede = findIdx(['Sede']);
+    const idxNombre = findIdx(['Nombre']);
+    const idxObservoEn = findIdx(['¿Lo observo en?', 'Lo observo en?', 'Lo observo en', 'Observado en']);
+    const idxDescripcion = findIdx(['Descripción', 'Descripcion']);
+    const idxLugar = findIdx(['Lugar']);
+    const idxFoto = findIdx(['Foto', 'Fotografía', 'Fotografia']);
+    const idxFirma = findIdx(['Firma']);
+    const idxEstado = findIdx(['Estado']);
+    const idxFechaCierre = findIdx(['Fecha cierre', 'Fecha de cierre', 'Fecha_Cierre']);
+
+    const parsed: CondicionInseguraRecord[] = [];
+    for (let r = 1; r < allRows.length; r++) {
+      const raw = allRows[r] || [];
+      const hasAny = raw.some((cell) => String(cell ?? '').trim() !== '');
+      if (!hasAny) continue;
+
+      const getVal = (idx: number) => (idx >= 0 ? String(raw[idx] ?? '').trim() : '');
+      const fechaIso = normalizeSheetDateToIso(getVal(idxFecha));
+      const anioRaw = parseInt(getVal(idxAnio), 10);
+      const semanaRaw = parseInt(getVal(idxSemana), 10);
+      const idReporte = getVal(idxId) || `CI-ROW-${r + 1}`;
+      const nowIso = new Date().toISOString();
+
+      parsed.push({
+        idReporte,
+        fecha: fechaIso,
+        anio: !Number.isNaN(anioRaw) ? anioRaw : getYearFromIso(fechaIso),
+        mes: getVal(idxMes) || getMonthNameEs(fechaIso),
+        semana: !Number.isNaN(semanaRaw) ? semanaRaw : getIsoWeekNumber(fechaIso),
+        hora: getVal(idxHora),
+        cargo: getVal(idxCargo),
+        sede: formatSedeShort(getVal(idxSede)),
+        nombre: getVal(idxNombre),
+        loObservoEn: getVal(idxObservoEn),
+        descripcion: getVal(idxDescripcion),
+        lugar: getVal(idxLugar),
+        foto: getVal(idxFoto),
+        firma: getVal(idxFirma),
+        estado: getVal(idxEstado) || 'Abierto',
+        fechaCierre: normalizeSheetDateToIso(getVal(idxFechaCierre)),
+        rowNumber: r + 1,
+        syncedToDrive: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createdBy: 'Google Drive',
+      });
+    }
+    return parsed.reverse();
+  },
+
+  async syncCondicionesInsegurasFromDrive(options?: { force?: boolean }): Promise<{
+    success: boolean;
+    spreadsheetId?: string;
+    spreadsheetName?: string;
+    records: CondicionInseguraRecord[];
+    message: string;
+    needsConfig?: boolean;
+  }> {
+    if (
+      !options?.force &&
+      Date.now() - lastCondicionesSyncSuccessAt < AUTO_SYNC_TTL_MS
+    ) {
+      return {
+        success: true,
+        spreadsheetId: this.getOtrasInspeccionesSpreadsheetId(),
+        spreadsheetName: this.getOtrasInspeccionesSpreadsheetName(),
+        records: storageService.getCondicionesInseguras(),
+        message: 'Condiciones Inseguras actualizadas.',
+      };
+    }
+
+    if (inFlightCondicionesSync) {
+      return inFlightCondicionesSync;
+    }
+
+    const runSync = async () => {
+      try {
+        const targetUrl = this.getEffectiveCondicionesAppsScriptUrl();
+        const savedId = this.getOtrasInspeccionesSpreadsheetId();
+
+        // 1. Intentar vía Apps Script Web App si está configurada
+        if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
+          try {
+            const separator = targetUrl.includes('?') ? '&' : '?';
+            const idParam = savedId ? `&spreadsheetId=${encodeURIComponent(savedId)}` : '';
+            const res = await fetchWithTimeout(
+              `${targetUrl}${separator}action=getCondicionesInseguras${idParam}`,
+              { method: 'GET', redirect: 'follow' }
+            );
+            if (res.ok) {
+              const data = await res.json();
+              if (data.success && Array.isArray(data.records)) {
+                const records: CondicionInseguraRecord[] = data.records.map((item: any) => {
+                  const fechaIso = normalizeSheetDateToIso(String(item?.fecha || item?.Fecha || ''));
+                  return {
+                    idReporte: String(item?.idReporte || item?.Id_Reporte || '').trim(),
+                    fecha: fechaIso,
+                    anio: Number(item?.anio || item?.Año) || getYearFromIso(fechaIso),
+                    mes: String(item?.mes || item?.Mes || getMonthNameEs(fechaIso)).trim(),
+                    semana: Number(item?.semana || item?.Semana) || getIsoWeekNumber(fechaIso),
+                    hora: String(item?.hora || item?.Hora || '').trim(),
+                    cargo: String(item?.cargo || item?.Cargo || '').trim(),
+                    sede: formatSedeShort(String(item?.sede || item?.Sede || '')),
+                    nombre: String(item?.nombre || item?.Nombre || '').trim(),
+                    loObservoEn: String(item?.loObservoEn || item?.['¿Lo observo en?'] || '').trim(),
+                    descripcion: String(item?.descripcion || item?.Descripción || '').trim(),
+                    lugar: String(item?.lugar || item?.Lugar || '').trim(),
+                    foto: String(item?.foto || item?.Foto || '').trim(),
+                    firma: String(item?.firma || item?.Firma || '').trim(),
+                    estado: String(item?.estado || item?.Estado || 'Abierto').trim(),
+                    fechaCierre: normalizeSheetDateToIso(
+                      String(item?.fechaCierre || item?.['Fecha cierre'] || '')
+                    ),
+                    rowNumber: item?.rowNumber ? Number(item.rowNumber) : undefined,
+                    syncedToDrive: true,
+                    createdAt: item?.createdAt || new Date().toISOString(),
+                    updatedAt: item?.updatedAt || new Date().toISOString(),
+                    createdBy: 'Google Drive',
+                  };
+                });
+                const merged = storageService.replaceCondicionesInsegurasFromRemote(records);
+                if (data.spreadsheetId) {
+                  localStorage.setItem(OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY, String(data.spreadsheetId));
+                }
+                if (data.spreadsheetName) {
+                  localStorage.setItem(
+                    OTRAS_INSPECCIONES_SPREADSHEET_NAME_KEY,
+                    String(data.spreadsheetName)
+                  );
+                }
+                localStorage.setItem(CONDICIONES_INSEGURAS_LAST_SYNC_KEY, new Date().toISOString());
+                lastCondicionesSyncSuccessAt = Date.now();
+                return {
+                  success: true,
+                  spreadsheetId: data.spreadsheetId,
+                  spreadsheetName: data.spreadsheetName || 'Otras inspecciones',
+                  records: merged,
+                  message: `Sincronizados ${records.length} reportes desde "${data.spreadsheetName || 'Otras inspecciones'}" (Condiciones Inseguras).`,
+                };
+              }
+            }
+          } catch {
+            // Si el Apps Script aún no tiene la acción, intentar fallback OAuth
+          }
+        }
+
+        // 2. Fallback OAuth Drive v3 + Sheets v4
+        if (cachedAccessToken) {
+          const file = await this.findOtrasInspeccionesFileOAuth();
+          if (!file) {
+            return {
+              success: false,
+              records: storageService.getCondicionesInseguras(),
+              message: 'No se encontró el archivo "Otras inspecciones" en Google Drive.',
+            };
+          }
+
+          const metaRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}?fields=properties.title,sheets.properties.title`,
+            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+          );
+          if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
+          const meta = await metaRes.json();
+          const titles: string[] = (meta.sheets || []).map((s: any) => s.properties.title);
+          const sheetTitle =
+            titles.find((t) => normalizeTextKey(t) === normalizeTextKey(CONDICIONES_INSEGURAS_SHEET_NAME)) ||
+            titles.find((t) => normalizeTextKey(t).includes('condiciones inseguras')) ||
+            titles.find((t) => normalizeTextKey(t).includes('condicion') && normalizeTextKey(t).includes('insegura'));
+
+          if (!sheetTitle) {
+            return {
+              success: false,
+              records: storageService.getCondicionesInseguras(),
+              message: `El archivo "${file.name}" no contiene la hoja "Condiciones Inseguras".`,
+            };
+          }
+
+          const valRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(sheetTitle)}`,
+            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+          );
+          if (!valRes.ok) throw new Error(`HTTP ${valRes.status}`);
+          const valData = await valRes.json();
+          const records = this.parseCondicionesSheetRows(valData.values || []);
+          const merged = storageService.replaceCondicionesInsegurasFromRemote(records);
+
+          localStorage.setItem(OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY, file.id);
+          localStorage.setItem(
+            OTRAS_INSPECCIONES_SPREADSHEET_NAME_KEY,
+            meta.properties?.title || file.name
+          );
+          localStorage.setItem(CONDICIONES_INSEGURAS_LAST_SYNC_KEY, new Date().toISOString());
+          lastCondicionesSyncSuccessAt = Date.now();
+
+          return {
+            success: true,
+            spreadsheetId: file.id,
+            spreadsheetName: meta.properties?.title || file.name,
+            records: merged,
+            message: `Sincronizados ${records.length} reportes desde "${meta.properties?.title || file.name}" (${sheetTitle}).`,
+          };
+        }
+
+        return {
+          success: false,
+          records: storageService.getCondicionesInseguras(),
+          needsConfig: true,
+          message:
+            'Guardado localmente. Actualiza el script de Apps Script o inicia sesión con Google para conectar automáticamente con "Otras inspecciones".',
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          records: storageService.getCondicionesInseguras(),
+          message: `Error al sincronizar Condiciones Inseguras: ${err?.message || 'Error de red'}`,
+        };
+      } finally {
+        inFlightCondicionesSync = null;
+      }
+    };
+
+    inFlightCondicionesSync = runSync();
+    return inFlightCondicionesSync;
+  },
+
+  async saveCondicionInseguraToDrive(
+    record: CondicionInseguraRecord
+  ): Promise<{
+    success: boolean;
+    rowNumber?: number;
+    message: string;
+    needsConfig?: boolean;
+  }> {
+    const targetUrl = this.getEffectiveCondicionesAppsScriptUrl();
+    const rowValuesObj = condicionToSheetRowValues(record);
+
+    // 1. Vía Apps Script Web App
+    if (targetUrl && targetUrl.startsWith('https://script.google.com/')) {
+      try {
+        const res = await fetchWithTimeout(
+          targetUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            redirect: 'follow',
+            body: JSON.stringify({
+              action: 'appendCondicionInsegura',
+              spreadsheetId: this.getOtrasInspeccionesSpreadsheetId(),
+              sheetName: CONDICIONES_INSEGURAS_SHEET_NAME,
+              idReporte: record.idReporte,
+              rowNumber: record.rowNumber,
+              values: rowValuesObj,
+            }),
+          },
+          35000
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.sheetName) {
+            return {
+              success: true,
+              rowNumber: data.row ? Number(data.row) : record.rowNumber,
+              message: data.message || 'Reporte guardado en "Otras inspecciones" → Condiciones Inseguras.',
+            };
+          }
+          if (data.success === false && !cachedAccessToken) {
+            throw new Error(data.message || 'No se pudo guardar en Google Sheets.');
+          }
+        }
+      } catch (err: any) {
+        if (!cachedAccessToken) {
+          return {
+            success: false,
+            message: `Guardado localmente. Pendiente sincronizar con Drive (${err?.message || 'actualiza el script'}).`,
+          };
+        }
+      }
+    }
+
+    // 2. Fallback OAuth Sheets v4
+    if (cachedAccessToken) {
+      try {
+        const file = await this.findOtrasInspeccionesFileOAuth();
+        if (!file) {
+          return {
+            success: false,
+            message: 'Guardado localmente. No se encontró el archivo "Otras inspecciones" en Drive.',
+          };
+        }
+
+        const metaRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${file.id}?fields=sheets.properties.title`,
+          { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+        );
+        if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
+        const meta = await metaRes.json();
+        const titles: string[] = (meta.sheets || []).map((s: any) => s.properties.title);
+        const sheetTitle =
+          titles.find((t) => normalizeTextKey(t) === normalizeTextKey(CONDICIONES_INSEGURAS_SHEET_NAME)) ||
+          titles.find((t) => normalizeTextKey(t).includes('condiciones inseguras')) ||
+          CONDICIONES_INSEGURAS_SHEET_NAME;
+
+        const headerRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(sheetTitle)}!1:1`,
+          { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+        );
+        const headerData = headerRes.ok ? await headerRes.json() : {};
+        const sheetHeaders: string[] =
+          headerData.values?.[0]?.map((h: any) => String(h || '').trim()).filter(Boolean) ||
+          CONDICIONES_INSEGURAS_HEADERS;
+
+        const rowValues = sheetHeaders.map((h) => {
+          const matchKey = Object.keys(rowValuesObj).find(
+            (k) => normalizeTextKey(k) === normalizeTextKey(h)
+          );
+          return matchKey ? rowValuesObj[matchKey] : '';
+        });
+
+        // Buscar si ya existe el Id_Reporte para actualizar la fila en vez de duplicar
+        let targetRowNumber = record.rowNumber && record.rowNumber >= 2 ? record.rowNumber : -1;
+        if (targetRowNumber === -1) {
+          const idsRes = await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(sheetTitle)}!A2:A`,
+            { headers: { Authorization: `Bearer ${cachedAccessToken}` } }
+          );
+          if (idsRes.ok) {
+            const idsData = await idsRes.json();
+            const colA: any[][] = idsData.values || [];
+            const foundIdx = colA.findIndex(
+              (r) => String(r?.[0] || '').trim() === record.idReporte
+            );
+            if (foundIdx >= 0) targetRowNumber = foundIdx + 2;
+          }
+        }
+
+        if (targetRowNumber >= 2) {
+          const updateUrl = `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(sheetTitle)}!A${targetRowNumber}?valueInputOption=USER_ENTERED`;
+          const uRes = await fetch(updateUrl, {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${cachedAccessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ values: [rowValues] }),
+          });
+          if (!uRes.ok) throw new Error(`HTTP ${uRes.status}`);
+          return {
+            success: true,
+            rowNumber: targetRowNumber,
+            message: `Reporte actualizado en "${file.name}" (${sheetTitle}).`,
+          };
+        }
+
+        const appendUrl = `https://sheets.googleapis.com/v4/spreadsheets/${file.id}/values/${encodeURIComponent(sheetTitle)}!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+        const aRes = await fetch(appendUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cachedAccessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ values: [rowValues] }),
+        });
+        if (!aRes.ok) throw new Error(`HTTP ${aRes.status}`);
+        return {
+          success: true,
+          message: `Reporte guardado en "${file.name}" (${sheetTitle}).`,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          message: `Guardado localmente. Error al enviar a Drive: ${err?.message || 'Error de permisos'}`,
+        };
+      }
+    }
+
+    return {
+      success: false,
+      needsConfig: true,
+      message: 'Guardado localmente. Conecta Google Drive para sincronizar automáticamente.',
+    };
+  },
+
+  async deleteCondicionInseguraFromDrive(
+    idReporte: string,
+    rowNumber?: number
+  ): Promise<{ success: boolean; message: string }> {
+    const targetUrl = this.getEffectiveCondicionesAppsScriptUrl();
+    if (!targetUrl || !targetUrl.startsWith('https://script.google.com/')) {
+      return {
+        success: false,
+        message: 'Eliminado localmente (sin conexión Apps Script para eliminar en Drive).',
+      };
+    }
+
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          action: 'deleteCondicionInsegura',
+          spreadsheetId: this.getOtrasInspeccionesSpreadsheetId(),
+          sheetName: CONDICIONES_INSEGURAS_SHEET_NAME,
+          idReporte,
+          rowNumber,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.message || 'No se pudo eliminar en Drive.');
+      }
+      return {
+        success: true,
+        message: data.message || 'Reporte eliminado de "Otras inspecciones" → Condiciones Inseguras.',
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: `Eliminado localmente. Pendiente eliminar en Drive: ${err?.message || 'Verifica el script'}`,
+      };
+    }
+  },
+
   /**
    * Sincronización automática unificada para TODOS los formularios y módulos de Drive
    */
@@ -2113,6 +2657,12 @@ export const googleDriveService = {
         if (this.isEmergencyDriveConfigured()) {
           tasks.push(
             this.syncEmergencySheetsFromDrive(undefined, undefined, options).catch(() => null)
+          );
+        }
+
+        if (this.isCondicionesDriveConfigured()) {
+          tasks.push(
+            this.syncCondicionesInsegurasFromDrive(options).catch(() => null)
           );
         }
 

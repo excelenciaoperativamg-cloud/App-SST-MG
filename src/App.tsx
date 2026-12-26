@@ -6,6 +6,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { LoginView } from './components/auth/LoginView';
 import { DashboardSSTView } from './components/dashboard/DashboardSSTView';
 import { EPPDeliveryModuleView } from './components/epp/EPPDeliveryModuleView';
+import { CondicionesInsegurasView } from './components/personal/CondicionesInsegurasView';
 import { PersonnelMasterView } from './components/personnel/PersonnelMasterView';
 import { SSTModuleView } from './components/forms/SSTModuleView';
 import { PESVModuleView } from './components/pesv/PESVModuleView';
@@ -54,6 +55,7 @@ function MainApp() {
   const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
   const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras' | 'permiso_tsa'>('hv_escaleras');
+  const [activePersonalSection, setActivePersonalSection] = useState<'epp' | 'condiciones_inseguras'>('epp');
 
   // Show the navigation menu first when opening or logging in on mobile
   React.useEffect(() => {
@@ -147,6 +149,12 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
+  const handleSelectPersonalSection = (section: 'epp' | 'condiciones_inseguras') => {
+    setActiveView('epp_delivery');
+    setActivePersonalSection(section);
+    setSidebarOpen(false);
+  };
+
   return (
     <div className="app-container flex h-screen w-full overflow-hidden bg-slate-50 font-sans text-slate-800 antialiased">
       {/* Skip to Main Content Link for Accessibility */}
@@ -167,6 +175,8 @@ function MainApp() {
         onSelectEmergencySection={handleSelectEmergencySection}
         activeAlturasSection={activeAlturasSection}
         onSelectAlturasSection={handleSelectAlturasSection}
+        activePersonalSection={activePersonalSection}
+        onSelectPersonalSection={handleSelectPersonalSection}
       />
 
       {/* Main Content Column */}
@@ -191,7 +201,12 @@ function MainApp() {
               />
             )}
 
-            {activeView === 'epp_delivery' && <EPPDeliveryModuleView />}
+            {activeView === 'epp_delivery' &&
+              (activePersonalSection === 'condiciones_inseguras' ? (
+                <CondicionesInsegurasView />
+              ) : (
+                <EPPDeliveryModuleView />
+              ))}
 
             {activeView === 'emergencias' && (
               <SSTModuleView

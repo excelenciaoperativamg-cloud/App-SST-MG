@@ -414,6 +414,109 @@ function getEmergencySpreadsheet_(customId) {
   throw new Error('No se encontró el archivo "Inspección Emergencias" en la carpeta App_SST MG.V2. Indica el ID del archivo en la configuración.');
 }
 
+/**
+ * Busca el libro "Otras inspecciones" dentro de la carpeta App_SST MG.V2 o en Drive
+ */
+function getOtrasInspeccionesSpreadsheet_(customId) {
+  if (customId) {
+    try {
+      return SpreadsheetApp.openById(String(customId).trim());
+    } catch (e) {}
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normalizeSheetName_(active.getName()).indexOf('otras inspecciones') !== -1) {
+    return active;
+  }
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const f = files.next();
+    if (f.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      const normName = normalizeSheetName_(f.getName());
+      if (normName.indexOf('otras inspecciones') !== -1 || (normName.indexOf('otras') !== -1 && normName.indexOf('inspeccion') !== -1)) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  }
+  const globalSearch = DriveApp.searchFiles("title contains 'Otras' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  while (globalSearch.hasNext()) {
+    const gf = globalSearch.next();
+    const gn = normalizeSheetName_(gf.getName());
+    if (gn.indexOf('inspeccion') !== -1) {
+      return SpreadsheetApp.openById(gf.getId());
+    }
+  }
+  throw new Error('No se encontró el archivo "Otras inspecciones" en Google Drive.');
+}
+
+function readCondicionesInseguras_(ss) {
+  const sheet = findSheet_(ss, ['Condiciones Inseguras', 'Condiciones_Inseguras', 'Condiciones inseguras']);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map(function (h) { return String(h || '').trim(); });
+  const findCol = function (names) {
+    const norms = names.map(normalizeSheetName_);
+    for (let i = 0; i < headers.length; i++) {
+      if (norms.indexOf(normalizeSheetName_(headers[i])) !== -1) return i;
+    }
+    return -1;
+  };
+  const cId = findCol(['Id_Reporte', 'Id Reporte', 'ID']);
+  const cFecha = findCol(['Fecha']);
+  const cAnio = findCol(['Año', 'Anio', 'Ano']);
+  const cMes = findCol(['Mes']);
+  const cSemana = findCol(['Semana']);
+  const cHora = findCol(['Hora']);
+  const cCargo = findCol(['Cargo']);
+  const cSede = findCol(['Sede']);
+  const cNombre = findCol(['Nombre']);
+  const cObsEn = findCol(['¿Lo observo en?', 'Lo observo en?', 'Lo observo en']);
+  const cDesc = findCol(['Descripción', 'Descripcion']);
+  const cLugar = findCol(['Lugar']);
+  const cFoto = findCol(['Foto', 'Fotografía']);
+  const cFirma = findCol(['Firma']);
+  const cEstado = findCol(['Estado']);
+  const cCierre = findCol(['Fecha cierre', 'Fecha de cierre', 'Fecha_Cierre']);
+  const out = [];
+  for (let r = 1; r < data.length; r++) {
+    const row = data[r];
+    const hasVal = row.some(function (v) { return String(v === null || v === undefined ? '' : v).trim() !== ''; });
+    if (!hasVal) continue;
+    const val = function (idx) {
+      if (idx < 0) return '';
+      const raw = row[idx];
+      if (raw instanceof Date) {
+        return Utilities.formatDate(raw, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+      }
+      return String(raw === null || raw === undefined ? '' : raw).trim();
+    };
+    const rawHora = cHora >= 0 ? row[cHora] : '';
+    const horaStr = (rawHora instanceof Date)
+      ? Utilities.formatDate(rawHora, ss.getSpreadsheetTimeZone(), 'HH:mm')
+      : String(rawHora || '').trim();
+    out.push({
+      idReporte: val(cId) || ('CI-ROW-' + (r + 1)),
+      fecha: val(cFecha),
+      anio: Number(val(cAnio)) || 0,
+      mes: val(cMes),
+      semana: Number(val(cSemana)) || 0,
+      hora: horaStr,
+      cargo: val(cCargo),
+      sede: val(cSede),
+      nombre: val(cNombre),
+      loObservoEn: val(cObsEn),
+      descripcion: val(cDesc),
+      lugar: val(cLugar),
+      foto: val(cFoto),
+      firma: val(cFirma),
+      estado: val(cEstado) || 'Abierto',
+      fechaCierre: val(cCierre),
+      rowNumber: r + 1,
+    });
+  }
+  return out.reverse();
+}
+
 function isExcludedEmergencySheet_(name) {
   const norm = normalizeSheetName_(name).replace(/[^a-z0-9]+/g, ' ').trim();
   const excluded = [
@@ -695,6 +798,19 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'getCondicionesInseguras') {
+      const ciCustomId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+      const ciSs = getOtrasInspeccionesSpreadsheet_(ciCustomId);
+      const ciRecords = readCondicionesInseguras_(ciSs);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: ciSs.getId(),
+        spreadsheetName: ciSs.getName(),
+        records: ciRecords,
+        timestamp: new Date().toISOString(),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (action === 'getSSTRecords') {
       const appSs = getAppSstSpreadsheet_();
       const sstRecords = readSSTRecords_(appSs);
@@ -970,6 +1086,106 @@ function doPost(e) {
         rowId: rowIdVal,
         sheetName: targetSheet.getName(),
         message: 'Registro guardado en la hoja "' + targetSheet.getName() + '" (Inspección Emergencias).',
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'appendCondicionInsegura' || action === 'deleteCondicionInsegura') {
+      const ciSs = getOtrasInspeccionesSpreadsheet_(body.spreadsheetId || '');
+      let ciSheet = findSheet_(ciSs, [body.sheetName || 'Condiciones Inseguras', 'Condiciones Inseguras', 'Condiciones_Inseguras']);
+      if (!ciSheet) {
+        if (action === 'deleteCondicionInsegura') {
+          return ContentService.createTextOutput(JSON.stringify({
+            success: true,
+            deleted: false,
+            message: 'No se encontró la hoja Condiciones Inseguras.',
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+        ciSheet = ciSs.insertSheet('Condiciones Inseguras');
+        ciSheet.appendRow(['Id_Reporte', 'Fecha', 'Año', 'Mes', 'Semana', 'Hora', 'Cargo', 'Sede', 'Nombre', '¿Lo observo en?', 'Descripción', 'Lugar', 'Foto', 'Firma', 'Estado', 'Fecha cierre']);
+      }
+
+      if (action === 'deleteCondicionInsegura') {
+        const targetIdCi = String(body.idReporte || '').trim();
+        let delRowCi = -1;
+        const lastRowCi = ciSheet.getLastRow();
+        if (body.rowNumber && Number(body.rowNumber) >= 2 && Number(body.rowNumber) <= lastRowCi) {
+          const valCi = String(ciSheet.getRange(Number(body.rowNumber), 1).getValue() || '').trim();
+          if (!targetIdCi || valCi === targetIdCi) delRowCi = Number(body.rowNumber);
+        }
+        if (delRowCi === -1 && targetIdCi && lastRowCi >= 2) {
+          const colA = ciSheet.getRange(2, 1, lastRowCi - 1, 1).getValues();
+          for (let i = 0; i < colA.length; i++) {
+            if (String(colA[i][0] || '').trim() === targetIdCi) {
+              delRowCi = i + 2;
+              break;
+            }
+          }
+        }
+        if (delRowCi !== -1) ciSheet.deleteRow(delRowCi);
+        return ContentService.createTextOutput(JSON.stringify({
+          success: true,
+          deleted: delRowCi !== -1,
+          row: delRowCi,
+          sheetName: ciSheet.getName(),
+          message: delRowCi !== -1
+            ? 'Reporte eliminado de "' + ciSheet.getName() + '".'
+            : 'No se encontró el reporte en "' + ciSheet.getName() + '".',
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      const lastColCi = Math.max(ciSheet.getLastColumn(), 1);
+      const rawHeadersCi = ciSheet.getRange(1, 1, 1, lastColCi).getValues()[0];
+      const valsCi = body.values || {};
+      const stampCi = Utilities.formatDate(new Date(), ciSs.getSpreadsheetTimeZone(), 'dd-MM-yyyy-HHmmss');
+      const rowArrCi = [];
+      for (let c = 0; c < rawHeadersCi.length; c++) {
+        const h = String(rawHeadersCi[c] || '').trim();
+        if (!h) { rowArrCi.push(''); continue; }
+        let v = valsCi[h] !== undefined ? valsCi[h] : '';
+        if (v === '' || v === undefined) {
+          const normH = normalizeSheetName_(h);
+          const keys = Object.keys(valsCi);
+          for (let k = 0; k < keys.length; k++) {
+            if (normalizeSheetName_(keys[k]) === normH) { v = valsCi[keys[k]]; break; }
+          }
+        }
+        const normHeader = normalizeSheetName_(h);
+        if (typeof v === 'string' && v.startsWith('data:image')) {
+          v = saveBase64ImageToDrive_(v, stampCi + '_cond_insegura_' + normHeader.replace(/[^a-z0-9]/g, '_') + '.jpg');
+        } else if (normHeader.indexOf('fecha') !== -1 && typeof v === 'string' && v) {
+          v = formatDateSheets_(v);
+        }
+        rowArrCi.push(v);
+      }
+
+      let updRowCi = -1;
+      const lastRowCiUp = ciSheet.getLastRow();
+      const idRepVal = String(body.idReporte || valsCi['Id_Reporte'] || '').trim();
+      if (body.rowNumber && Number(body.rowNumber) >= 2 && Number(body.rowNumber) <= lastRowCiUp) {
+        updRowCi = Number(body.rowNumber);
+      } else if (idRepVal && lastRowCiUp >= 2) {
+        const idsCi = ciSheet.getRange(2, 1, lastRowCiUp - 1, 1).getValues();
+        for (let i = 0; i < idsCi.length; i++) {
+          if (String(idsCi[i][0] || '').trim() === idRepVal) {
+            updRowCi = i + 2;
+            break;
+          }
+        }
+      }
+
+      if (updRowCi !== -1) {
+        ciSheet.getRange(updRowCi, 1, 1, rowArrCi.length).setValues([rowArrCi]);
+      } else {
+        ciSheet.appendRow(rowArrCi);
+        updRowCi = ciSheet.getLastRow();
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        row: updRowCi,
+        idReporte: idRepVal,
+        sheetName: ciSheet.getName(),
+        message: 'Reporte guardado en "' + ciSs.getName() + '" → ' + ciSheet.getName() + '.',
       })).setMimeType(ContentService.MimeType.JSON);
     }
 

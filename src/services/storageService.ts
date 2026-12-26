@@ -41,6 +41,7 @@ import {
   InspeccionTSAChecklistRecord,
   TipoChecklistTSA,
 } from '../types/alturas';
+import { CondicionInseguraRecord } from '../types/condicionesInseguras';
 import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
@@ -76,6 +77,7 @@ const KEYS = {
   ALTURAS_INSPECCIONES_ESCALERA: 'mg_sst_alturas_inspecciones_escalera_v1',
   ALTURAS_PERMISOS_TSA: 'mg_sst_alturas_permisos_tsa_v1',
   ALTURAS_CHECKLISTS_TSA: 'mg_sst_alturas_checklists_tsa_v1',
+  CONDICIONES_INSEGURAS: 'mg_sst_condiciones_inseguras_v1',
 };
 
 const SST_RESPONSABLES_SEED_VERSION = '2026-12-21-v2';
@@ -3129,6 +3131,107 @@ export const storageService = {
     );
     this.notify();
     return true;
+  },
+
+  // ==================== PERSONAL - CONDICIONES INSEGURAS ====================
+  getCondicionesInseguras(sedeId?: string): CondicionInseguraRecord[] {
+    try {
+      const raw = localStorage.getItem(KEYS.CONDICIONES_INSEGURAS);
+      const list: CondicionInseguraRecord[] = raw ? JSON.parse(raw) : [];
+      const sorted = list.sort((a, b) => {
+        const keyA = `${a.fecha || ''} ${a.hora || ''} ${a.updatedAt || ''}`;
+        const keyB = `${b.fecha || ''} ${b.hora || ''} ${b.updatedAt || ''}`;
+        return keyB.localeCompare(keyA);
+      });
+      if (!sedeId || sedeId === 'ALL' || sedeId === 'TODAS') return sorted;
+      const targetShort = sedeId.replace(/^MG-/i, '').toUpperCase();
+      return sorted.filter(
+        (item) =>
+          (item.sede || '').replace(/^MG-/i, '').toUpperCase() === targetShort
+      );
+    } catch {
+      return [];
+    }
+  },
+
+  saveCondicionInsegura(
+    item: CondicionInseguraRecord,
+    auditUser?: { email: string; name: string }
+  ): CondicionInseguraRecord {
+    const list = this.getCondicionesInseguras();
+    const idx = list.findIndex((x) => x.idReporte === item.idReporte);
+    const now = new Date().toISOString();
+    const record: CondicionInseguraRecord = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...record };
+    } else {
+      list.unshift(record);
+    }
+    this.safeSetItem(KEYS.CONDICIONES_INSEGURAS, JSON.stringify(list));
+    if (auditUser) {
+      auditService.log(
+        auditUser.email,
+        auditUser.name,
+        idx >= 0 ? 'EDITAR' : 'CREAR',
+        'Personal - Condiciones Inseguras',
+        record.idReporte,
+        `${idx >= 0 ? 'Actualización' : 'Registro'} de condición insegura (${record.estado}) - ${record.nombre}`
+      );
+    }
+    this.notify();
+    return record;
+  },
+
+  deleteCondicionInsegura(
+    idReporte: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getCondicionesInseguras();
+    const target = list.find((x) => x.idReporte === idReporte);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.idReporte !== idReporte);
+    this.safeSetItem(KEYS.CONDICIONES_INSEGURAS, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Personal - Condiciones Inseguras',
+      idReporte,
+      `Eliminación de condición insegura ${idReporte}`
+    );
+    this.notify();
+    return true;
+  },
+
+  replaceCondicionesInsegurasFromRemote(
+    remoteItems: CondicionInseguraRecord[]
+  ): CondicionInseguraRecord[] {
+    const existing = this.getCondicionesInseguras();
+    const remoteIds = new Set(remoteItems.map((r) => r.idReporte));
+    // Conservar registros locales aún no sincronizados para no perder trabajo offline
+    const unsyncedLocal = existing.filter(
+      (local) => !local.syncedToDrive && !remoteIds.has(local.idReporte)
+    );
+    const merged = [
+      ...unsyncedLocal,
+      ...remoteItems.map((r) => {
+        const prev = existing.find((e) => e.idReporte === r.idReporte);
+        return {
+          ...r,
+          // Si Drive no devolvió imagen/firma pero localmente ya existía, conservarla
+          foto: r.foto || prev?.foto || '',
+          firma: r.firma || prev?.firma || '',
+          syncedToDrive: true,
+        };
+      }),
+    ];
+    this.safeSetItem(KEYS.CONDICIONES_INSEGURAS, JSON.stringify(merged));
+    this.notify();
+    return merged;
   },
 
   batchUpdate(fn: () => void) {

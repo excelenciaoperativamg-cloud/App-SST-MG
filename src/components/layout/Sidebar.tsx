@@ -18,6 +18,7 @@ import {
   Sprout,
   FileSpreadsheet,
   ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
@@ -25,6 +26,7 @@ import { useSST } from '../../context/SSTContext';
 
 type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
 type AlturasSectionKey = 'hv_escaleras' | 'permiso_tsa';
+type PersonalSectionKey = 'epp' | 'condiciones_inseguras';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -35,6 +37,8 @@ interface SidebarProps {
   onSelectEmergencySection?: (section: EmergencySectionKey) => void;
   activeAlturasSection?: AlturasSectionKey;
   onSelectAlturasSection?: (section: AlturasSectionKey) => void;
+  activePersonalSection?: PersonalSectionKey;
+  onSelectPersonalSection?: (section: PersonalSectionKey) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -46,9 +50,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectEmergencySection,
   activeAlturasSection = 'hv_escaleras',
   onSelectAlturasSection,
+  activePersonalSection = 'epp',
+  onSelectPersonalSection,
 }) => {
   const { user, logout } = useAuth();
   const { stats } = useSST();
+  const [personalExpanded, setPersonalExpanded] = useState(
+    activeView === 'epp_delivery'
+  );
   const [emergenciasExpanded, setEmergenciasExpanded] = useState(
     activeView === 'emergencias'
   );
@@ -57,6 +66,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   useEffect(() => {
+    if (activeView === 'epp_delivery') {
+      setPersonalExpanded(true);
+    }
     if (activeView === 'emergencias') {
       setEmergenciasExpanded(true);
     }
@@ -67,7 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const INACTIVE_MODULES = [
     { id: 'salud', nombre: 'Salud', submenus: ['Agenda Médica', 'Atenciones en Campo', 'Pausas Saludables', 'Reporte Salud'] },
-    { id: 'personal_otros', nombre: 'Personal (Otros)', submenus: ['Condiciones Inseguras', 'PAT_SST'] },
+    { id: 'personal_otros', nombre: 'Personal (Otros)', submenus: ['PAT_SST'] },
     { id: '5s', nombre: '5S', submenus: ['Orden y Aseo'] },
     { id: 'contratistas', nombre: 'Contratistas', submenus: ['Seguimiento Contratistas', 'Selección Contratistas'] },
     { id: 'integrales', nombre: 'Inspecciones Integrales', submenus: ['Inspecciones Integrales'] },
@@ -140,26 +152,100 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
 
-              {/* Entrega EPP's */}
-              <button
-                onClick={() => onNavigate('epp_delivery')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  activeView === 'epp_delivery'
-                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
-                    : 'text-white bg-white/10 hover:bg-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Shield className="h-4 w-4 text-emerald-300 flex-shrink-0" />
-                  <div className="text-left">
-                    <div className="leading-tight">Personal</div>
-                    <div className="text-[11px] opacity-90 font-normal">Entrega Epp´s MG</div>
+              {/* Personal (Collapsible Submenu: Entrega Epp´s MG, Condiciones Inseguras) */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setPersonalExpanded((prev) => !prev)}
+                  aria-expanded={personalExpanded}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                    activeView === 'epp_delivery'
+                      ? 'bg-white/20 text-white shadow-md ring-1 ring-emerald-400/50'
+                      : 'text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Shield className="h-4 w-4 text-emerald-300 flex-shrink-0" />
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight">Personal</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">
+                        EPP's · Condiciones Inseguras
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                  Activo
-                </span>
-              </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                      Activo
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                        personalExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {personalExpanded && (
+                  <div className="pl-3 space-y-1 pt-0.5">
+                    {(
+                      [
+                        {
+                          key: 'epp' as const,
+                          label: 'Entrega Epp´s MG',
+                          icon: Shield,
+                        },
+                        {
+                          key: 'condiciones_inseguras' as const,
+                          label: 'Condiciones Inseguras',
+                          icon: AlertTriangle,
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const isSubActive =
+                        activeView === 'epp_delivery' &&
+                        activePersonalSection === item.key;
+
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            if (onSelectPersonalSection) {
+                              onSelectPersonalSection(item.key);
+                            } else {
+                              onNavigate('epp_delivery');
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                            isSubActive
+                              ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                              : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isSubActive ? 'text-white' : 'text-emerald-300'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <span
+                            className={`text-[10px] shrink-0 whitespace-nowrap ${
+                              isSubActive
+                                ? 'text-white/90 font-semibold'
+                                : 'text-emerald-300 font-semibold'
+                            }`}
+                          >
+                            Activo
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* Plan Emergencias (Collapsible Submenu: Inspecciones, Brigada, COE) */}
               <div className="space-y-1">
