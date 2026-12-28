@@ -43,6 +43,16 @@ import {
 } from '../types/alturas';
 import { CondicionInseguraRecord } from '../types/condicionesInseguras';
 import {
+  APP_PERMISSION_MODULES,
+  AllowedPersonEntry,
+  AppModulePermissionKey,
+  FormPermissionConfig,
+  FormPermissionsMap,
+  createDefaultFormPermission,
+  createDefaultFormPermissionsMap,
+  samePersonEntry,
+} from '../types/permissions';
+import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
   INITIAL_EPS,
@@ -78,6 +88,7 @@ const KEYS = {
   ALTURAS_PERMISOS_TSA: 'mg_sst_alturas_permisos_tsa_v1',
   ALTURAS_CHECKLISTS_TSA: 'mg_sst_alturas_checklists_tsa_v1',
   CONDICIONES_INSEGURAS: 'mg_sst_condiciones_inseguras_v1',
+  FORM_PERMISSIONS: 'mg_sst_form_permissions_v2',
 };
 
 const SST_RESPONSABLES_SEED_VERSION = '2026-12-21-v2';
@@ -3232,6 +3243,119 @@ export const storageService = {
     this.safeSetItem(KEYS.CONDICIONES_INSEGURAS, JSON.stringify(merged));
     this.notify();
     return merged;
+  },
+
+  // ==================== ADMINISTRACIÓN - PERMISOS FORMULARIOS ====================
+  getFormPermissions(): FormPermissionsMap {
+    const defaults = createDefaultFormPermissionsMap();
+    try {
+      const raw = localStorage.getItem(KEYS.FORM_PERMISSIONS);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<FormPermissionsMap>;
+      for (const mod of APP_PERMISSION_MODULES) {
+        const saved = parsed?.[mod.key];
+        if (saved) {
+          defaults[mod.key] = {
+            moduleKey: mod.key,
+            allowAll: Boolean(saved.allowAll),
+            allowedSedes: Array.isArray(saved.allowedSedes) ? saved.allowedSedes : [],
+            cargoKeywords: Array.isArray(saved.cargoKeywords) ? saved.cargoKeywords : [],
+            allowedCargos: Array.isArray(saved.allowedCargos) ? saved.allowedCargos : [],
+            allowedPersonas: Array.isArray(saved.allowedPersonas) ? saved.allowedPersonas : [],
+            deniedPersonas: Array.isArray(saved.deniedPersonas) ? saved.deniedPersonas : [],
+            updatedAt: saved.updatedAt,
+            updatedBy: saved.updatedBy,
+          };
+        }
+      }
+      return defaults;
+    } catch {
+      return defaults;
+    }
+  },
+
+  saveFormPermission(
+    config: FormPermissionConfig,
+    auditUser: { email: string; name: string }
+  ): FormPermissionsMap {
+    const map = this.getFormPermissions();
+    const updated: FormPermissionConfig = {
+      ...config,
+      deniedPersonas: Array.isArray(config.deniedPersonas) ? config.deniedPersonas : [],
+      updatedAt: new Date().toISOString(),
+      updatedBy: auditUser.email || auditUser.name,
+    };
+    map[config.moduleKey] = updated;
+    this.safeSetItem(KEYS.FORM_PERMISSIONS, JSON.stringify(map));
+    const modMeta = APP_PERMISSION_MODULES.find((m) => m.key === config.moduleKey);
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'CAMBIO_PERMISO',
+      'Administración - Permisos Formularios',
+      config.moduleKey,
+      `Actualización de permisos en "${modMeta?.label || config.moduleKey}" (${
+        updated.allowAll
+          ? `Acceso libre${updated.deniedPersonas?.length ? `, ${updated.deniedPersonas.length} excluido(s)` : ''}`
+          : `${updated.allowedSedes.length} sedes, ${updated.allowedCargos.length} cargos, ${updated.cargoKeywords.length} reglas, ${updated.allowedPersonas.length} personas, ${updated.deniedPersonas?.length || 0} excluidos`
+      })`
+    );
+    window.dispatchEvent(new CustomEvent('mg-sst-permissions-updated'));
+    this.notify();
+    return map;
+  },
+
+  setUserFormsBulk(
+    personEntry: AllowedPersonEntry,
+    allowedKeys: AppModulePermissionKey[],
+    auditUser: { email: string; name: string }
+  ): FormPermissionsMap {
+    const allowedSet = new Set(allowedKeys);
+    const map = this.getFormPermissions();
+    const now = new Date().toISOString();
+    const updatedBy = auditUser.email || auditUser.name;
+
+    for (const mod of APP_PERMISSION_MODULES) {
+      const cfg = map[mod.key];
+      const nextAllowed = cfg.allowedPersonas.filter((p) => !samePersonEntry(p, personEntry));
+      const nextDenied = (cfg.deniedPersonas || []).filter((p) => !samePersonEntry(p, personEntry));
+
+      if (allowedSet.has(mod.key)) {
+        if (!cfg.allowAll) {
+          nextAllowed.push(personEntry);
+        }
+      } else {
+        nextDenied.push(personEntry);
+      }
+
+      map[mod.key] = {
+        ...cfg,
+        allowedPersonas: nextAllowed,
+        deniedPersonas: nextDenied,
+        updatedAt: now,
+        updatedBy,
+      };
+    }
+
+    this.safeSetItem(KEYS.FORM_PERMISSIONS, JSON.stringify(map));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'CAMBIO_PERMISO',
+      'Administración - Permisos Formularios',
+      personEntry.id,
+      `Permisos actualizados para "${personEntry.nombre}" (${personEntry.id}): ${allowedKeys.length} de ${APP_PERMISSION_MODULES.length} formularios habilitados.`
+    );
+    window.dispatchEvent(new CustomEvent('mg-sst-permissions-updated'));
+    this.notify();
+    return map;
+  },
+
+  resetFormPermission(
+    moduleKey: AppModulePermissionKey,
+    auditUser: { email: string; name: string }
+  ): FormPermissionsMap {
+    return this.saveFormPermission(createDefaultFormPermission(moduleKey), auditUser);
   },
 
   batchUpdate(fn: () => void) {

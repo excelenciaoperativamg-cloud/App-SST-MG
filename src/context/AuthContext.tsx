@@ -1,9 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, Role } from '../types';
+import {
+  AppModulePermissionKey,
+  FormPermissionsMap,
+  resolveFormPermission,
+} from '../types/permissions';
 import { ROLES } from '../config/constants';
 import { INITIAL_APP_USERS, AppUser } from '../config/users';
 import { auditService } from '../services/auditService';
 import { googleDriveService } from '../services/googleDriveService';
+import { storageService } from '../services/storageService';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -17,7 +23,12 @@ interface AuthContextType {
   canEdit: () => boolean;
   canAdmin: () => boolean;
   canAccessSite: (siteId: string) => boolean;
+  canViewModule: (moduleKey: AppModulePermissionKey) => boolean;
+  canEditModule: (moduleKey: AppModulePermissionKey) => boolean;
+  canDeleteModule: (moduleKey: AppModulePermissionKey) => boolean;
   allAppUsers: AppUser[];
+  addAppUser: (newUser: Omit<AppUser, 'id'>) => AppUser;
+  removeAppUser: (userId: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -43,15 +54,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  // Listen for dynamic updates (e.g. from Google Drive sync)
+  const [formPermissions, setFormPermissions] = useState<FormPermissionsMap>(() =>
+    storageService.getFormPermissions()
+  );
+
+  // Listen for dynamic updates (e.g. from Google Drive sync or permission edits)
   useEffect(() => {
     const handleUsersUpdated = (e: any) => {
       if (e.detail && Array.isArray(e.detail)) {
         setAllAppUsers(e.detail);
       }
     };
+    const handlePermissionsUpdated = () => {
+      setFormPermissions(storageService.getFormPermissions());
+    };
     window.addEventListener('mg-sst-users-updated', handleUsersUpdated);
-    return () => window.removeEventListener('mg-sst-users-updated', handleUsersUpdated);
+    window.addEventListener('mg-sst-permissions-updated', handlePermissionsUpdated);
+    window.addEventListener('mg-sst-data-change', handlePermissionsUpdated);
+    return () => {
+      window.removeEventListener('mg-sst-users-updated', handleUsersUpdated);
+      window.removeEventListener('mg-sst-permissions-updated', handlePermissionsUpdated);
+      window.removeEventListener('mg-sst-data-change', handlePermissionsUpdated);
+    };
   }, []);
 
   const [activeSiteId, setActiveSiteId] = useState<string>(() => {
@@ -135,6 +159,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       displayName: matched.name,
       role: matched.role,
       siteId: matched.siteId,
+      cargo: matched.cargo,
       active: true,
       createdAt: new Date().toISOString(),
     };
@@ -172,6 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         displayName: gUser.displayName || matched?.name || 'Usuario Google',
         role: sessionRole,
         siteId: sessionSite,
+        cargo: matched?.cargo,
         active: true,
         createdAt: new Date().toISOString(),
       };
@@ -232,11 +258,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const canAccessSite = (targetSiteId: string) => {
     if (!user) return false;
-    // Admins have access to ALL sedes
-    if (user.role === 'admin') return true;
-    // Non-admins ONLY have access to their assigned site
+    // Admins or users explicitly assigned TODAS can access all sites
+    if (user.role === 'admin' || user.siteId === 'TODAS') return true;
+    // Other users ONLY have access to their assigned site
     return user.siteId === targetSiteId;
   };
+
+  const addAppUser = (newUser: Omit<AppUser, 'id'>): AppUser => {
+    const cleanEmail = newUser.email.trim().toLowerCase();
+    const normalizedEmail = cleanEmail.includes('@')
+      ? cleanEmail
+      : `${cleanEmail}@mgconsultores.com`;
+    const prefix = normalizedEmail.split('@')[0];
+    const created: AppUser = {
+      ...newUser,
+      id: `usr-custom-${prefix.replace(/[^a-z0-9._-]/g, '')}-${Date.now()}`,
+      email: normalizedEmail,
+      password: (newUser.password || prefix).trim(),
+      name: (newUser.name || prefix).trim(),
+      cargo: (newUser.cargo || 'Usuario SST').trim(),
+      siteId: newUser.role === 'admin' ? 'TODAS' : newUser.siteId || 'TODAS',
+      activo: true,
+    };
+
+    const existingIdx = allAppUsers.findIndex(
+      (u) => u.email.toLowerCase() === normalizedEmail
+    );
+    const updated =
+      existingIdx >= 0
+        ? allAppUsers.map((u, idx) =>
+            idx === existingIdx ? { ...u, ...created, id: u.id } : u
+          )
+        : [...allAppUsers, created];
+
+    setAllAppUsers(updated);
+    localStorage.setItem('mg_sst_system_users', JSON.stringify(updated));
+    window.dispatchEvent(new CustomEvent('mg-sst-users-updated', { detail: updated }));
+    auditService.log(
+      user?.email || 'admin@mgconsultores.com',
+      user?.displayName || 'Administrador',
+      'CAMBIO_PERMISO',
+      'Usuarios del Sistema',
+      created.email,
+      `Usuario ${existingIdx >= 0 ? 'actualizado' : 'agregado'}: ${created.name} (${created.email}) · Rol: ${created.role} · Sede: ${created.siteId}`
+    );
+    return existingIdx >= 0 ? updated[existingIdx] : created;
+  };
+
+  const removeAppUser = (userId: string) => {
+    const target = allAppUsers.find((u) => u.id === userId);
+    if (!target || target.role === 'admin') return;
+    const updated = allAppUsers.filter((u) => u.id !== userId);
+    setAllAppUsers(updated);
+    localStorage.setItem('mg_sst_system_users', JSON.stringify(updated));
+    window.dispatchEvent(new CustomEvent('mg-sst-users-updated', { detail: updated }));
+  };
+
+  const canViewModule = (moduleKey: AppModulePermissionKey) =>
+    resolveFormPermission(user, moduleKey, formPermissions).view;
+
+  const canEditModule = (moduleKey: AppModulePermissionKey) =>
+    resolveFormPermission(user, moduleKey, formPermissions).edit;
+
+  const canDeleteModule = (moduleKey: AppModulePermissionKey) =>
+    resolveFormPermission(user, moduleKey, formPermissions).delete;
 
   return (
     <AuthContext.Provider
@@ -252,7 +337,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canEdit,
         canAdmin,
         canAccessSite,
+        canViewModule,
+        canEditModule,
+        canDeleteModule,
         allAppUsers,
+        addAppUser,
+        removeAppUser,
       }}
     >
       {children}

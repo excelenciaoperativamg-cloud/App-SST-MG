@@ -599,15 +599,49 @@ export const googleDriveService = {
   parseUsersRows(rows: any[][]): AppUser[] {
     if (!rows || rows.length < 2) return [];
 
-    const headers = rows[0].map((h) => String(h || '').trim().toLowerCase());
+    const normalizeHeader = (val: any) =>
+      String(val || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
 
-    // Locate column indices
-    const emailIdx = headers.findIndex((h) => h.includes('email') || h.includes('correo') || h.includes('usuario'));
-    const passIdx = headers.findIndex((h) => h.includes('contraseña') || h.includes('clave') || h.includes('password') || h.includes('pass'));
-    const nameIdx = headers.findIndex((h) => h.includes('nombre') || h.includes('name') || h.includes('responsable'));
-    const roleIdx = headers.findIndex((h) => h.includes('rol') || h.includes('role') || h.includes('perfil') || h.includes('tipo'));
-    const siteIdx = headers.findIndex((h) => h.includes('sede') || h.includes('site') || h.includes('sucursal'));
-    const cargoIdx = headers.findIndex((h) => h.includes('cargo') || h.includes('puesto') || h.includes('ocupacion'));
+    const headers = rows[0].map(normalizeHeader);
+
+    // Locate column indices reliably (works with or without accents/ñ)
+    const emailIdx = headers.findIndex(
+      (h) =>
+        (h.includes('email') ||
+          h.includes('correo') ||
+          h.includes('usuario') ||
+          h.includes('login') ||
+          h === 'user') &&
+        !h.includes('tipo_usuario') &&
+        !h.includes('tipo usuario')
+    );
+    const passIdx = headers.findIndex(
+      (h) =>
+        h.includes('contrasena') ||
+        h.includes('clave') ||
+        h.includes('password') ||
+        h.includes('pass')
+    );
+    const nameIdx = headers.findIndex(
+      (h) => h.includes('nombre') || h.includes('name') || h.includes('responsable')
+    );
+    const roleIdx = headers.findIndex(
+      (h) => h.includes('rol') || h.includes('role') || h.includes('perfil') || h.includes('tipo')
+    );
+    const siteIdx = headers.findIndex(
+      (h) => h.includes('sede') || h.includes('site') || h.includes('sucursal')
+    );
+    const cargoIdx = headers.findIndex(
+      (h) => h.includes('cargo') || h.includes('puesto') || h.includes('ocupacion')
+    );
+    const activeIdx = headers.findIndex(
+      (h) => h.includes('activo') || h.includes('estado') || h.includes('status')
+    );
 
     const result: AppUser[] = [];
 
@@ -620,52 +654,83 @@ export const googleDriveService = {
 
       const rawPass = passIdx !== -1 ? String(row[passIdx] || '').trim() : '';
       const rawName = nameIdx !== -1 ? String(row[nameIdx] || '').trim() : '';
-      const rawRole = roleIdx !== -1 ? String(row[roleIdx] || '').trim().toLowerCase() : '';
+      const rawRole = roleIdx !== -1 ? normalizeHeader(row[roleIdx]) : '';
       const rawSite = siteIdx !== -1 ? String(row[siteIdx] || '').trim().toUpperCase() : '';
       const rawCargo = cargoIdx !== -1 ? String(row[cargoIdx] || '').trim() : '';
+      const rawActive = activeIdx !== -1 ? normalizeHeader(row[activeIdx]) : '';
 
-      // Normalize email (if only username provided like 'ha' or 'admin', append domain or keep as is)
+      const activo =
+        !rawActive ||
+        (rawActive !== 'no' &&
+          rawActive !== 'false' &&
+          rawActive !== '0' &&
+          !rawActive.includes('inactiv'));
+
+      // Normalize email (if only username provided like 'paula.hernandez' or 'admin', keep domain)
       const email = rawEmail.includes('@') ? rawEmail : `${rawEmail}@mgconsultores.com`;
-      const id = `usr-drive-${i}-${rawEmail.replace(/[^a-zA-Z0-9]/g, '')}`;
+      const emailLower = email.toLowerCase();
+      const emailPrefix = emailLower.split('@')[0];
+      const id = `usr-drive-${i}-${rawEmail.replace(/[^a-zA-Z0-9._-]/g, '').toLowerCase()}`;
 
-      // Detect role and site
+      // Detect role without wrongly elevating non-admin users who have sede TODAS
+      const isExplicitNonAdmin =
+        rawRole.includes('consulta') ||
+        rawRole.includes('viewer') ||
+        rawRole.includes('lector') ||
+        rawRole.includes('usuario') ||
+        rawRole.includes('operativo') ||
+        rawRole.includes('sst') ||
+        rawRole.includes('coordinador') ||
+        rawRole.includes('lider') ||
+        rawRole.includes('site') ||
+        rawRole.includes('supervisor');
+
+      const isAdminMatch =
+        rawRole.includes('admin') ||
+        (!isExplicitNonAdmin &&
+          (emailPrefix === 'admin' ||
+            emailLower === 'excelenciaoperativamg@gmail.com' ||
+            emailPrefix.includes('excelencia')));
+
       let role: Role = 'site_lead';
       let siteId = rawSite || 'MG-MG';
 
-      if (
-        rawRole.includes('admin') ||
-        rawEmail.toLowerCase().includes('admin') ||
-        rawEmail.toLowerCase().includes('excelencia') ||
-        rawSite === 'TODAS' ||
-        rawSite === 'ALL'
-      ) {
+      if (isAdminMatch) {
         role = 'admin';
         siteId = 'TODAS';
+      } else if (
+        rawRole.includes('consulta') ||
+        rawRole.includes('viewer') ||
+        rawRole.includes('lector')
+      ) {
+        role = 'viewer';
       } else if (rawRole.includes('sst') || rawRole.includes('coordinador')) {
         role = 'sst_lead';
-      } else if (rawRole.includes('consulta') || rawRole.includes('viewer') || rawRole.includes('lector')) {
-        role = 'viewer';
       }
 
-      // Clean site ID format (e.g. MG-MG, MG-HA, MG-SC, MG-JA, MG-ER)
+      // Clean site ID format (keep TODAS for users allowed across all sites)
       if (role !== 'admin') {
-        if (siteId.includes('MG') && !siteId.startsWith('MG-')) {
-          siteId = siteId.replace('MG', 'MG-');
-        }
-        if (!siteId.startsWith('MG-')) {
-          siteId = `MG-${siteId}`;
+        if (siteId === 'TODAS' || siteId === 'ALL' || !siteId) {
+          siteId = siteId === 'ALL' ? 'TODAS' : siteId || 'TODAS';
+        } else {
+          if (siteId.includes('MG') && !siteId.startsWith('MG-')) {
+            siteId = siteId.replace('MG', 'MG-');
+          }
+          if (!siteId.startsWith('MG-')) {
+            siteId = `MG-${siteId}`;
+          }
         }
       }
 
       result.push({
         id,
         email,
-        password: rawPass || rawEmail.split('@')[0], // Default password matches username
-        name: rawName || `Usuario ${rawEmail.split('@')[0].toUpperCase()}`,
+        password: rawPass || emailPrefix, // Default password matches username
+        name: rawName || `Usuario ${emailPrefix.toUpperCase()}`,
         role,
         siteId,
-        cargo: rawCargo || (role === 'admin' ? 'Administrador SST' : `Supervisor SST ${siteId}`),
-        activo: true,
+        cargo: rawCargo || (role === 'admin' ? 'Administrador SST' : `Usuario SST ${siteId}`),
+        activo,
       });
     }
 

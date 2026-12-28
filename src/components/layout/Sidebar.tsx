@@ -53,7 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activePersonalSection = 'epp',
   onSelectPersonalSection,
 }) => {
-  const { user, logout } = useAuth();
+  const { user, logout, canViewModule } = useAuth();
   const { stats } = useSST();
   const [personalExpanded, setPersonalExpanded] = useState(
     activeView === 'epp_delivery'
@@ -79,12 +79,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const INACTIVE_MODULES = [
     { id: 'salud', nombre: 'Salud', submenus: ['Agenda Médica', 'Atenciones en Campo', 'Pausas Saludables', 'Reporte Salud'] },
-    { id: 'personal_otros', nombre: 'Personal (Otros)', submenus: ['PAT_SST'] },
     { id: '5s', nombre: '5S', submenus: ['Orden y Aseo'] },
     { id: 'contratistas', nombre: 'Contratistas', submenus: ['Seguimiento Contratistas', 'Selección Contratistas'] },
     { id: 'integrales', nombre: 'Inspecciones Integrales', submenus: ['Inspecciones Integrales'] },
     { id: 'rondas', nombre: 'Rondas de Cuidado', submenus: ['Rondas de Cuidado'] },
   ];
+
+  const personalItems = (
+    [
+      {
+        key: 'epp' as const,
+        permKey: 'epp' as const,
+        label: 'Entrega Epp´s MG',
+        icon: Shield,
+      },
+      {
+        key: 'condiciones_inseguras' as const,
+        permKey: 'condiciones_inseguras' as const,
+        label: 'Condiciones Inseguras',
+        icon: AlertTriangle,
+      },
+    ] as const
+  ).filter((item) => canViewModule(item.permKey));
+
+  const emergencyItems = (
+    [
+      {
+        key: 'inspecciones' as const,
+        permKey: 'emergencias_inspecciones' as const,
+        label: 'Inspecciones',
+        hint: '18 formularios',
+        icon: ClipboardCheck,
+        statusLabel: 'Activo',
+      },
+      {
+        key: 'brigada' as const,
+        permKey: 'emergencias_brigada' as const,
+        label: 'Brigada',
+        hint: 'Brigada de emergencias',
+        icon: ShieldAlert,
+        statusLabel: 'Activo',
+      },
+      {
+        key: 'coe' as const,
+        permKey: 'emergencias_coe' as const,
+        label: 'COE',
+        hint: 'Comité Operativo',
+        icon: Radio,
+        statusLabel: 'En construcción',
+      },
+      {
+        key: 'lideres_evacuacion' as const,
+        permKey: 'emergencias_lideres' as const,
+        label: 'Lideres Evacuación',
+        hint: 'Rutas y conteo por sede',
+        icon: Navigation,
+        statusLabel: 'Activo',
+      },
+    ] as const
+  ).filter((item) => canViewModule(item.permKey));
+
+  const canViewAlturasHv = canViewModule('alturas_hv');
+  const canViewAlturasTsa = canViewModule('alturas_permiso_tsa');
+  const canViewAlturas = canViewAlturasHv || canViewAlturasTsa;
 
   return (
     <>
@@ -132,108 +189,289 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <div className="space-y-1.5">
               {/* Dashboard SST - Analytics & KPIs */}
-              <button
-                onClick={() => onNavigate('dashboard_sst')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  activeView === 'dashboard_sst'
-                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
-                    : 'text-white bg-white/10 hover:bg-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <LayoutDashboard className="h-4 w-4 text-sky-300 flex-shrink-0" />
-                  <div className="text-left">
-                    <div className="leading-tight">Dashboard SST</div>
-                    <div className="text-[11px] opacity-90 font-normal">Gráficas y KPIs</div>
-                  </div>
-                </div>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                  Activo
-                </span>
-              </button>
-
-              {/* Personal (Collapsible Submenu: Entrega Epp´s MG, Condiciones Inseguras) */}
-              <div className="space-y-1">
+              {canViewModule('dashboard_sst') && (
                 <button
-                  type="button"
-                  onClick={() => setPersonalExpanded((prev) => !prev)}
-                  aria-expanded={personalExpanded}
+                  onClick={() => onNavigate('dashboard_sst')}
                   className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                    activeView === 'epp_delivery'
-                      ? 'bg-white/20 text-white shadow-md ring-1 ring-emerald-400/50'
+                    activeView === 'dashboard_sst'
+                      ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
                       : 'text-white bg-white/10 hover:bg-white/20'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Shield className="h-4 w-4 text-emerald-300 flex-shrink-0" />
-                    <div className="text-left min-w-0">
-                      <div className="leading-tight">Personal</div>
-                      <div className="text-[11px] opacity-90 font-normal truncate">
-                        EPP's · Condiciones Inseguras
-                      </div>
+                  <div className="flex items-center gap-2.5">
+                    <LayoutDashboard className="h-4 w-4 text-sky-300 flex-shrink-0" />
+                    <div className="text-left">
+                      <div className="leading-tight">Dashboard SST</div>
+                      <div className="text-[11px] opacity-90 font-normal">Gráficas y KPIs</div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                      Activo
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
-                        personalExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </div>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                    Activo
+                  </span>
                 </button>
+              )}
 
-                {personalExpanded && (
-                  <div className="pl-3 space-y-1 pt-0.5">
-                    {(
-                      [
-                        {
-                          key: 'epp' as const,
-                          label: 'Entrega Epp´s MG',
-                          icon: Shield,
-                        },
-                        {
-                          key: 'condiciones_inseguras' as const,
-                          label: 'Condiciones Inseguras',
-                          icon: AlertTriangle,
-                        },
-                      ] as const
-                    ).map((item) => {
-                      const Icon = item.icon;
-                      const isSubActive =
-                        activeView === 'epp_delivery' &&
-                        activePersonalSection === item.key;
+              {/* Personal (Collapsible Submenu: Entrega Epp´s MG, Condiciones Inseguras) */}
+              {personalItems.length > 0 && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setPersonalExpanded((prev) => !prev)}
+                    aria-expanded={personalExpanded}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                      activeView === 'epp_delivery'
+                        ? 'bg-white/20 text-white shadow-md ring-1 ring-emerald-400/50'
+                        : 'text-white bg-white/10 hover:bg-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Shield className="h-4 w-4 text-emerald-300 flex-shrink-0" />
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight">Personal</div>
+                        <div className="text-[11px] opacity-90 font-normal truncate">
+                          EPP's · Condiciones Inseguras
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                        Activo
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                          personalExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
 
-                      return (
+                  {personalExpanded && (
+                    <div className="pl-3 space-y-1 pt-0.5">
+                      {personalItems.map((item) => {
+                        const Icon = item.icon;
+                        const isSubActive =
+                          activeView === 'epp_delivery' &&
+                          activePersonalSection === item.key;
+
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectPersonalSection) {
+                                onSelectPersonalSection(item.key);
+                              } else {
+                                onNavigate('epp_delivery');
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                              isSubActive
+                                ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                                : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Icon
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isSubActive ? 'text-white' : 'text-emerald-300'
+                                }`}
+                              />
+                              <span className="truncate">{item.label}</span>
+                            </div>
+                            <span
+                              className={`text-[10px] shrink-0 whitespace-nowrap ${
+                                isSubActive
+                                  ? 'text-white/90 font-semibold'
+                                  : 'text-emerald-300 font-semibold'
+                              }`}
+                            >
+                              Activo
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Plan Emergencias (Collapsible Submenu: Inspecciones, Brigada, COE) */}
+              {emergencyItems.length > 0 && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setEmergenciasExpanded((prev) => !prev)}
+                    aria-expanded={emergenciasExpanded}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                      activeView === 'emergencias'
+                        ? 'bg-white/20 text-white shadow-md ring-1 ring-orange-400/50'
+                        : 'text-white bg-white/10 hover:bg-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Flame className="h-4 w-4 text-orange-300 flex-shrink-0" />
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight">Plan Emergencias</div>
+                        <div className="text-[11px] opacity-90 font-normal truncate">
+                          Inspecciones, Brigada, COE y Líderes
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                        Activo
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                          emergenciasExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {emergenciasExpanded && (
+                    <div className="pl-3 space-y-1 pt-0.5">
+                      {emergencyItems.map((item) => {
+                        const Icon = item.icon;
+                        const isSubActive =
+                          activeView === 'emergencias' &&
+                          activeEmergencySection === item.key;
+
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectEmergencySection) {
+                                onSelectEmergencySection(item.key);
+                              } else {
+                                onNavigate('emergencias');
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                              isSubActive
+                                ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                                : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Icon
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isSubActive ? 'text-white' : 'text-orange-300'
+                                }`}
+                              />
+                              <span className="truncate">{item.label}</span>
+                            </div>
+                            <span
+                              className={`text-[10px] shrink-0 whitespace-nowrap ${
+                                isSubActive
+                                  ? 'text-white/90 font-semibold'
+                                  : item.statusLabel === 'Activo'
+                                  ? 'text-emerald-300 font-semibold'
+                                  : 'text-amber-300/90'
+                              }`}
+                            >
+                              {item.statusLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* PESV - MG Movilidad Segura */}
+              {canViewModule('pesv') && (
+                <button
+                  onClick={() => onNavigate('pesv')}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                    activeView === 'pesv'
+                      ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
+                      : 'text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Car className="h-4 w-4 text-amber-300 flex-shrink-0" />
+                    <div className="text-left">
+                      <div className="leading-tight">PESV</div>
+                      <div className="text-[11px] opacity-90 font-normal">Movilidad Segura</div>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                    Activo
+                  </span>
+                </button>
+              )}
+
+              {/* Alturas - Trabajo Seguro en Alturas (Collapsible Submenu) */}
+              {canViewAlturas && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setAlturasExpanded((prev) => !prev)}
+                    aria-expanded={alturasExpanded}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                      activeView === 'alturas'
+                        ? 'bg-white/20 text-white shadow-md ring-1 ring-sky-400/50'
+                        : 'text-white bg-white/10 hover:bg-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <HardHat className="h-4 w-4 text-sky-300 flex-shrink-0" />
+                      <div className="text-left min-w-0">
+                        <div className="leading-tight">Alturas</div>
+                        <div className="text-[11px] opacity-90 font-normal truncate">
+                          HV Escaleras · Permiso TSA
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+                        Activo
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
+                          alturasExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {alturasExpanded && (
+                    <div className="pl-3 space-y-1 pt-0.5">
+                      {canViewAlturasHv && (
                         <button
-                          key={item.key}
                           type="button"
                           onClick={() => {
-                            if (onSelectPersonalSection) {
-                              onSelectPersonalSection(item.key);
+                            if (onSelectAlturasSection) {
+                              onSelectAlturasSection('hv_escaleras');
                             } else {
-                              onNavigate('epp_delivery');
+                              onNavigate('alturas');
                             }
                           }}
                           className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
-                            isSubActive
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'hv_escaleras'
                               ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
                               : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Icon
+                            <FileSpreadsheet
                               className={`h-3.5 w-3.5 shrink-0 ${
-                                isSubActive ? 'text-white' : 'text-emerald-300'
+                                activeView === 'alturas' &&
+                                activeAlturasSection === 'hv_escaleras'
+                                  ? 'text-white'
+                                  : 'text-sky-300'
                               }`}
                             />
-                            <span className="truncate">{item.label}</span>
+                            <span className="truncate">HV Escaleras</span>
                           </div>
                           <span
                             className={`text-[10px] shrink-0 whitespace-nowrap ${
-                              isSubActive
+                              activeView === 'alturas' &&
+                              activeAlturasSection === 'hv_escaleras'
                                 ? 'text-white/90 font-semibold'
                                 : 'text-emerald-300 font-semibold'
                             }`}
@@ -241,288 +479,79 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             Activo
                           </span>
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                      )}
 
-              {/* Plan Emergencias (Collapsible Submenu: Inspecciones, Brigada, COE) */}
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setEmergenciasExpanded((prev) => !prev)}
-                  aria-expanded={emergenciasExpanded}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                    activeView === 'emergencias'
-                      ? 'bg-white/20 text-white shadow-md ring-1 ring-orange-400/50'
-                      : 'text-white bg-white/10 hover:bg-white/20'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Flame className="h-4 w-4 text-orange-300 flex-shrink-0" />
-                    <div className="text-left min-w-0">
-                      <div className="leading-tight">Plan Emergencias</div>
-                      <div className="text-[11px] opacity-90 font-normal truncate">
-                        Inspecciones, Brigada, COE y Líderes
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                      Activo
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
-                        emergenciasExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </div>
-                </button>
-
-                {emergenciasExpanded && (
-                  <div className="pl-3 space-y-1 pt-0.5">
-                    {(
-                      [
-                        {
-                          key: 'inspecciones' as const,
-                          label: 'Inspecciones',
-                          hint: '18 formularios',
-                          icon: ClipboardCheck,
-                          statusLabel: 'Activo',
-                        },
-                        {
-                          key: 'brigada' as const,
-                          label: 'Brigada',
-                          hint: 'Brigada de emergencias',
-                          icon: ShieldAlert,
-                          statusLabel: 'Activo',
-                        },
-                        {
-                          key: 'coe' as const,
-                          label: 'COE',
-                          hint: 'Comité Operativo',
-                          icon: Radio,
-                          statusLabel: 'En construcción',
-                        },
-                        {
-                          key: 'lideres_evacuacion' as const,
-                          label: 'Lideres Evacuación',
-                          hint: 'Rutas y conteo por sede',
-                          icon: Navigation,
-                          statusLabel: 'Activo',
-                        },
-                      ] as const
-                    ).map((item) => {
-                      const Icon = item.icon;
-                      const isSubActive =
-                        activeView === 'emergencias' &&
-                        activeEmergencySection === item.key;
-
-                      return (
+                      {canViewAlturasTsa && (
                         <button
-                          key={item.key}
                           type="button"
                           onClick={() => {
-                            if (onSelectEmergencySection) {
-                              onSelectEmergencySection(item.key);
+                            if (onSelectAlturasSection) {
+                              onSelectAlturasSection('permiso_tsa');
                             } else {
-                              onNavigate('emergencias');
+                              onNavigate('alturas');
                             }
                           }}
                           className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
-                            isSubActive
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'permiso_tsa'
                               ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
                               : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Icon
+                            <ShieldCheck
                               className={`h-3.5 w-3.5 shrink-0 ${
-                                isSubActive ? 'text-white' : 'text-orange-300'
+                                activeView === 'alturas' &&
+                                activeAlturasSection === 'permiso_tsa'
+                                  ? 'text-white'
+                                  : 'text-emerald-300'
                               }`}
                             />
-                            <span className="truncate">{item.label}</span>
+                            <span className="truncate">Permiso TSA</span>
                           </div>
                           <span
                             className={`text-[10px] shrink-0 whitespace-nowrap ${
-                              isSubActive
+                              activeView === 'alturas' &&
+                              activeAlturasSection === 'permiso_tsa'
                                 ? 'text-white/90 font-semibold'
-                                : item.statusLabel === 'Activo'
-                                ? 'text-emerald-300 font-semibold'
-                                : 'text-amber-300/90'
+                                : 'text-emerald-300 font-semibold'
                             }`}
                           >
-                            {item.statusLabel}
+                            Activo
                           </span>
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* PESV - MG Movilidad Segura */}
-              <button
-                onClick={() => onNavigate('pesv')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  activeView === 'pesv'
-                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
-                    : 'text-white bg-white/10 hover:bg-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Car className="h-4 w-4 text-amber-300 flex-shrink-0" />
-                  <div className="text-left">
-                    <div className="leading-tight">PESV</div>
-                    <div className="text-[11px] opacity-90 font-normal">Movilidad Segura</div>
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                  Activo
-                </span>
-              </button>
+              )}
 
-              {/* Alturas - Trabajo Seguro en Alturas (Collapsible Submenu) */}
-              <div className="space-y-1">
+              {/* MIPE - Manejo Integrado de Plagas y Enfermedades */}
+              {canViewModule('mipe') && (
                 <button
-                  type="button"
-                  onClick={() => setAlturasExpanded((prev) => !prev)}
-                  aria-expanded={alturasExpanded}
+                  onClick={() => onNavigate('mipe')}
                   className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                    activeView === 'alturas'
-                      ? 'bg-white/20 text-white shadow-md ring-1 ring-sky-400/50'
+                    activeView === 'mipe'
+                      ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
                       : 'text-white bg-white/10 hover:bg-white/20'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <HardHat className="h-4 w-4 text-sky-300 flex-shrink-0" />
+                    <Sprout className="h-4 w-4 text-lime-300 flex-shrink-0" />
                     <div className="text-left min-w-0">
-                      <div className="leading-tight">Alturas</div>
-                      <div className="text-[11px] opacity-90 font-normal truncate">
-                        HV Escaleras · Permiso TSA
-                      </div>
+                      <div className="leading-tight">MIPE</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">Plagas y Enfermedades</div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
-                      Activo
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-200 transition-transform duration-150 ${
-                        alturasExpanded ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </div>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
+                    activeView === 'mipe'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
+                  }`}>
+                    En construcción
+                  </span>
                 </button>
-
-                {alturasExpanded && (
-                  <div className="pl-3 space-y-1 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onSelectAlturasSection) {
-                          onSelectAlturasSection('hv_escaleras');
-                        } else {
-                          onNavigate('alturas');
-                        }
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
-                        activeView === 'alturas' &&
-                        activeAlturasSection === 'hv_escaleras'
-                          ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
-                          : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileSpreadsheet
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            activeView === 'alturas' &&
-                            activeAlturasSection === 'hv_escaleras'
-                              ? 'text-white'
-                              : 'text-sky-300'
-                          }`}
-                        />
-                        <span className="truncate">HV Escaleras</span>
-                      </div>
-                      <span
-                        className={`text-[10px] shrink-0 whitespace-nowrap ${
-                          activeView === 'alturas' &&
-                          activeAlturasSection === 'hv_escaleras'
-                            ? 'text-white/90 font-semibold'
-                            : 'text-emerald-300 font-semibold'
-                        }`}
-                      >
-                        Activo
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onSelectAlturasSection) {
-                          onSelectAlturasSection('permiso_tsa');
-                        } else {
-                          onNavigate('alturas');
-                        }
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
-                        activeView === 'alturas' &&
-                        activeAlturasSection === 'permiso_tsa'
-                          ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
-                          : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <ShieldCheck
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            activeView === 'alturas' &&
-                            activeAlturasSection === 'permiso_tsa'
-                              ? 'text-white'
-                              : 'text-emerald-300'
-                          }`}
-                        />
-                        <span className="truncate">Permiso TSA</span>
-                      </div>
-                      <span
-                        className={`text-[10px] shrink-0 whitespace-nowrap ${
-                          activeView === 'alturas' &&
-                          activeAlturasSection === 'permiso_tsa'
-                            ? 'text-white/90 font-semibold'
-                            : 'text-emerald-300 font-semibold'
-                        }`}
-                      >
-                        Activo
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* MIPE - Manejo Integrado de Plagas y Enfermedades */}
-              <button
-                onClick={() => onNavigate('mipe')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
-                  activeView === 'mipe'
-                    ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
-                    : 'text-white bg-white/10 hover:bg-white/20'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Sprout className="h-4 w-4 text-lime-300 flex-shrink-0" />
-                  <div className="text-left min-w-0">
-                    <div className="leading-tight">MIPE</div>
-                    <div className="text-[11px] opacity-90 font-normal truncate">Plagas y Enfermedades</div>
-                  </div>
-                </div>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
-                  activeView === 'mipe'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                }`}>
-                  En construcción
-                </span>
-              </button>
+              )}
             </div>
           </div>
 
@@ -570,7 +599,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="space-y-1">
                 <button
                   onClick={() => onNavigate('personnel')}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-all ${
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
                     activeView === 'personnel'
                       ? 'bg-[#E60000] text-white shadow-md'
                       : 'text-slate-300 hover:bg-white/10 hover:text-white'
@@ -583,6 +612,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-300">
                     {stats.activeWorkers}
                   </span>
+                </button>
+
+                <button
+                  onClick={() => onNavigate('permissions')}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+                    activeView === 'permissions'
+                      ? 'bg-[#E60000] text-white shadow-md'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="h-4 w-4 flex-shrink-0" />
+                    <span>Permisos Formularios</span>
+                  </div>
                 </button>
               </div>
             </div>

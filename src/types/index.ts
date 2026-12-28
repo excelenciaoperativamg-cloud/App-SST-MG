@@ -17,6 +17,7 @@ export interface UserProfile {
   displayName: string;
   role: Role;
   siteId: string; // 'TODAS' or specific like 'MG-MG'
+  cargo?: string;
   active: boolean;
   createdAt: string;
 }

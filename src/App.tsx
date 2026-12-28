@@ -8,6 +8,7 @@ import { DashboardSSTView } from './components/dashboard/DashboardSSTView';
 import { EPPDeliveryModuleView } from './components/epp/EPPDeliveryModuleView';
 import { CondicionesInsegurasView } from './components/personal/CondicionesInsegurasView';
 import { PersonnelMasterView } from './components/personnel/PersonnelMasterView';
+import { PermissionsView } from './components/admin/PermissionsView';
 import { SSTModuleView } from './components/forms/SSTModuleView';
 import { PESVModuleView } from './components/pesv/PESVModuleView';
 import { PESVPublicView } from './components/pesv/PESVPublicView';
@@ -16,6 +17,7 @@ import { Lock, Shield, ArrowRight } from 'lucide-react';
 import { googleDriveService } from './services/googleDriveService';
 import { offlineSyncService } from './services/offlineSyncService';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { AppModulePermissionKey } from './types/permissions';
 
 function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
   return (
@@ -46,8 +48,44 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
   );
 }
 
+function NoAccessNotice() {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-8 sm:p-12 text-center max-w-xl mx-auto shadow-xs my-8 animate-in fade-in zoom-in-95">
+      <div className="w-14 h-14 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center mx-auto mb-4 text-[#E60000]">
+        <Lock className="w-7 h-7" />
+      </div>
+      <h2 className="text-lg font-black text-[#0A2958]">
+        Sin permisos para este formulario
+      </h2>
+      <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+        Tu cuenta no tiene acceso habilitado a esta sección. Si necesitas ingresar, solicita al administrador actualizar tus permisos en <strong>Permisos Formularios</strong>.
+      </p>
+    </div>
+  );
+}
+
+const ORDERED_MODULE_ROUTES: Array<{
+  key: AppModulePermissionKey;
+  view: string;
+  personal?: 'epp' | 'condiciones_inseguras';
+  emergency?: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
+  alturas?: 'hv_escaleras' | 'permiso_tsa';
+}> = [
+  { key: 'dashboard_sst', view: 'dashboard_sst' },
+  { key: 'epp', view: 'epp_delivery', personal: 'epp' },
+  { key: 'condiciones_inseguras', view: 'epp_delivery', personal: 'condiciones_inseguras' },
+  { key: 'emergencias_inspecciones', view: 'emergencias', emergency: 'inspecciones' },
+  { key: 'emergencias_brigada', view: 'emergencias', emergency: 'brigada' },
+  { key: 'emergencias_coe', view: 'emergencias', emergency: 'coe' },
+  { key: 'emergencias_lideres', view: 'emergencias', emergency: 'lideres_evacuacion' },
+  { key: 'pesv', view: 'pesv' },
+  { key: 'alturas_hv', view: 'alturas', alturas: 'hv_escaleras' },
+  { key: 'alturas_permiso_tsa', view: 'alturas', alturas: 'permiso_tsa' },
+  { key: 'mipe', view: 'mipe' },
+];
+
 function MainApp() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, canViewModule } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
@@ -56,6 +94,41 @@ function MainApp() {
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
   const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras' | 'permiso_tsa'>('hv_escaleras');
   const [activePersonalSection, setActivePersonalSection] = useState<'epp' | 'condiciones_inseguras'>('epp');
+
+  // Determine the permission key corresponding to the currently active view/section
+  const activePermissionKey = useMemo<AppModulePermissionKey | null>(() => {
+    if (activeView === 'dashboard_sst') return 'dashboard_sst';
+    if (activeView === 'epp_delivery') {
+      return activePersonalSection === 'condiciones_inseguras' ? 'condiciones_inseguras' : 'epp';
+    }
+    if (activeView === 'emergencias') {
+      if (activeEmergencySection === 'brigada') return 'emergencias_brigada';
+      if (activeEmergencySection === 'coe') return 'emergencias_coe';
+      if (activeEmergencySection === 'lideres_evacuacion') return 'emergencias_lideres';
+      return 'emergencias_inspecciones';
+    }
+    if (activeView === 'pesv') return 'pesv';
+    if (activeView === 'alturas') {
+      return activeAlturasSection === 'permiso_tsa' ? 'alturas_permiso_tsa' : 'alturas_hv';
+    }
+    if (activeView === 'mipe') return 'mipe';
+    return null;
+  }, [activeView, activePersonalSection, activeEmergencySection, activeAlturasSection]);
+
+  // Redirect non-admin users automatically if their current module is restricted
+  React.useEffect(() => {
+    if (!isAuthenticated || !user || user.role === 'admin') return;
+    if (activePermissionKey && canViewModule(activePermissionKey)) return;
+    if (activeView.startsWith('inactive_')) return;
+
+    const firstAllowed = ORDERED_MODULE_ROUTES.find((r) => canViewModule(r.key));
+    if (firstAllowed) {
+      setActiveView(firstAllowed.view);
+      if (firstAllowed.personal) setActivePersonalSection(firstAllowed.personal);
+      if (firstAllowed.emergency) setActiveEmergencySection(firstAllowed.emergency);
+      if (firstAllowed.alturas) setActiveAlturasSection(firstAllowed.alturas);
+    }
+  }, [isAuthenticated, user, activePermissionKey, activeView, canViewModule]);
 
   // Show the navigation menu first when opening or logging in on mobile
   React.useEffect(() => {
@@ -187,64 +260,92 @@ function MainApp() {
         {/* Semantic Main Content Viewport */}
         <main id="main-content" role="main" tabIndex={-1} className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl space-y-6">
-            {activeView === 'dashboard_sst' && (
-              <DashboardSSTView
-                onNavigateToView={(view, subMenuId) => {
-                  setActiveView(view);
-                  if (view === 'emergencias') {
-                    setActiveEmergencySection('inspecciones');
-                    if (subMenuId) {
-                      setActiveEmergencySubMenuId(subMenuId);
+            {activeView === 'dashboard_sst' &&
+              (canViewModule('dashboard_sst') ? (
+                <DashboardSSTView
+                  onNavigateToView={(view, subMenuId) => {
+                    if (view === 'emergencias' && !canViewModule('emergencias_inspecciones')) return;
+                    if (view === 'epp_delivery' && !canViewModule('epp')) return;
+                    if (view === 'pesv' && !canViewModule('pesv')) return;
+                    if (view === 'alturas' && !canViewModule('alturas_hv') && !canViewModule('alturas_permiso_tsa')) return;
+                    if (view === 'mipe' && !canViewModule('mipe')) return;
+                    setActiveView(view);
+                    if (view === 'emergencias') {
+                      setActiveEmergencySection('inspecciones');
+                      if (subMenuId) {
+                        setActiveEmergencySubMenuId(subMenuId);
+                      }
                     }
-                  }
-                }}
-              />
-            )}
+                  }}
+                />
+              ) : (
+                <NoAccessNotice />
+              ))}
 
             {activeView === 'epp_delivery' &&
               (activePersonalSection === 'condiciones_inseguras' ? (
-                <CondicionesInsegurasView />
-              ) : (
+                canViewModule('condiciones_inseguras') ? (
+                  <CondicionesInsegurasView />
+                ) : (
+                  <NoAccessNotice />
+                )
+              ) : canViewModule('epp') ? (
                 <EPPDeliveryModuleView />
+              ) : (
+                <NoAccessNotice />
               ))}
 
-            {activeView === 'emergencias' && (
-              <SSTModuleView
-                moduleId="d19d30b0"
-                activeSubMenuId={activeEmergencySubMenuId}
-                onSelectSubMenu={setActiveEmergencySubMenuId}
-                emergencySection={activeEmergencySection}
-                onSelectEmergencySection={setActiveEmergencySection}
-              />
-            )}
+            {activeView === 'emergencias' &&
+              (activePermissionKey && canViewModule(activePermissionKey) ? (
+                <SSTModuleView
+                  moduleId="d19d30b0"
+                  activeSubMenuId={activeEmergencySubMenuId}
+                  onSelectSubMenu={setActiveEmergencySubMenuId}
+                  emergencySection={activeEmergencySection}
+                  onSelectEmergencySection={setActiveEmergencySection}
+                />
+              ) : (
+                <NoAccessNotice />
+              ))}
 
-            {activeView === 'pesv' && <PESVModuleView />}
+            {activeView === 'pesv' &&
+              (canViewModule('pesv') ? <PESVModuleView /> : <NoAccessNotice />)}
 
-            {activeView === 'alturas' && (
-              <ModuleWorkspaceView
-                moduleKey="alturas"
-                activeAlturasSection={activeAlturasSection}
-                onSelectAlturasSection={setActiveAlturasSection}
-                onOpenEmergencyForm={(subMenuId) => {
-                  setActiveView('emergencias');
-                  setActiveEmergencySection('inspecciones');
-                  setActiveEmergencySubMenuId(subMenuId);
-                }}
-              />
-            )}
+            {activeView === 'alturas' &&
+              (canViewModule('alturas_hv') || canViewModule('alturas_permiso_tsa') ? (
+                <ModuleWorkspaceView
+                  moduleKey="alturas"
+                  activeAlturasSection={activeAlturasSection}
+                  onSelectAlturasSection={setActiveAlturasSection}
+                  onOpenEmergencyForm={(subMenuId) => {
+                    if (!canViewModule('emergencias_inspecciones')) return;
+                    setActiveView('emergencias');
+                    setActiveEmergencySection('inspecciones');
+                    setActiveEmergencySubMenuId(subMenuId);
+                  }}
+                />
+              ) : (
+                <NoAccessNotice />
+              ))}
 
-            {activeView === 'mipe' && (
-              <ModuleWorkspaceView
-                moduleKey="mipe"
-                onOpenEmergencyForm={(subMenuId) => {
-                  setActiveView('emergencias');
-                  setActiveEmergencySection('inspecciones');
-                  setActiveEmergencySubMenuId(subMenuId);
-                }}
-              />
-            )}
+            {activeView === 'mipe' &&
+              (canViewModule('mipe') ? (
+                <ModuleWorkspaceView
+                  moduleKey="mipe"
+                  onOpenEmergencyForm={(subMenuId) => {
+                    if (!canViewModule('emergencias_inspecciones')) return;
+                    setActiveView('emergencias');
+                    setActiveEmergencySection('inspecciones');
+                    setActiveEmergencySubMenuId(subMenuId);
+                  }}
+                />
+              ) : (
+                <NoAccessNotice />
+              ))}
 
             {activeView === 'personnel' && user?.role === 'admin' && <PersonnelMasterView />}
+
+            {activeView === 'permissions' && user?.role === 'admin' && <PermissionsView />}
 
             {activeView.startsWith('inactive_') && (
               <InactiveModuleNotice onGoToEPP={() => setActiveView('epp_delivery')} />
