@@ -776,6 +776,58 @@ function readSSTRecords_(ss) {
   return records.reverse();
 }
 
+function getAccidentalidadSpreadsheet_(customId) {
+  const id = String(customId || '').trim();
+  if (id) {
+    return SpreadsheetApp.openById(id);
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normalizeSheetName_(active.getName()).indexOf('accidentalidad') !== -1) {
+    return active;
+  }
+  try {
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (f.getMimeType() === MimeType.GOOGLE_SHEETS && normalizeSheetName_(f.getName()).indexOf('accidentalidad') !== -1) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  } catch (err) {}
+  const search = DriveApp.searchFiles("title contains 'Accidentalidad' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  if (search.hasNext()) {
+    return SpreadsheetApp.openById(search.next().getId());
+  }
+  throw new Error('No se encontró el archivo "Accidentalidad" en Google Drive. Indica su ID o URL en la configuración.');
+}
+
+function readAllAccidentalidadSheets_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  const result = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 2) continue;
+    const raw = sh.getRange(1, 1, lastRow, lastCol).getValues();
+    const rows = raw.map(function (row) {
+      return row.map(function (cell) {
+        if (cell instanceof Date) {
+          return Utilities.formatDate(cell, tz, 'dd/MM/yyyy');
+        }
+        return cell === null || cell === undefined ? '' : String(cell);
+      });
+    });
+    result.push({
+      sheetName: sh.getName(),
+      rows: rows,
+    });
+  }
+  return result;
+}
+
 /**
  * Endpoint GET - Sincronización automática de catálogos y registros de todos los formularios
  */
@@ -848,6 +900,19 @@ function doGet(e) {
         tickets: pesvPayload.tickets,
         docs: pesvPayload.docs,
         areas: pesvPayload.areas,
+        timestamp: new Date().toISOString(),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'getAccidentalidad') {
+      const accCustomId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+      const accSs = getAccidentalidadSpreadsheet_(accCustomId);
+      const accSheets = readAllAccidentalidadSheets_(accSs);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: accSs.getId(),
+        spreadsheetName: accSs.getName(),
+        sheets: accSheets,
         timestamp: new Date().toISOString(),
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -2860,3 +2925,104 @@ function doPost(e) {
 }
 `;
 
+export const ACCIDENTALIDAD_APPS_SCRIPT_CODE = `// ============================================================================
+// GOOGLE APPS SCRIPT - CONEXIÓN AUTOMÁTICA ARCHIVO "ACCIDENTALIDAD"
+// MG Consultores S.A.S. - Sistema SG-SST (Dashboard Accidentalidad)
+// ============================================================================
+// Lee TODAS las hojas del archivo "Accidentalidad" (una sede por hoja).
+// Publicar como Aplicación web: Ejecutar como "Yo", Acceso "Cualquier usuario".
+// ============================================================================
+
+const DRIVE_FOLDER_ID = '1LrtkMgzlxsTz9j_jX-bIATPK5CmF0DV7';
+const DEFAULT_ACCIDENTALIDAD_ID = ''; // Opcional: pega aquí el ID del archivo si está fuera de la carpeta
+
+function normAcc_(name) {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function getAccidentalidadSpreadsheet_(customId) {
+  const id = String(customId || DEFAULT_ACCIDENTALIDAD_ID || '').trim();
+  if (id) {
+    return SpreadsheetApp.openById(id);
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normAcc_(active.getName()).indexOf('accidentalidad') !== -1) {
+    return active;
+  }
+  try {
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (f.getMimeType() === MimeType.GOOGLE_SHEETS && normAcc_(f.getName()).indexOf('accidentalidad') !== -1) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  } catch (err) {}
+  const search = DriveApp.searchFiles("title contains 'Accidentalidad' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  if (search.hasNext()) {
+    return SpreadsheetApp.openById(search.next().getId());
+  }
+  throw new Error('No se encontró el archivo "Accidentalidad" en Google Drive. Indica su ID o URL en la configuración.');
+}
+
+function readAllAccidentalidadSheets_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  const result = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 2) continue;
+    const raw = sh.getRange(1, 1, lastRow, lastCol).getValues();
+    const rows = raw.map(function (row) {
+      return row.map(function (cell) {
+        if (cell instanceof Date) {
+          return Utilities.formatDate(cell, tz, 'dd/MM/yyyy');
+        }
+        return cell === null || cell === undefined ? '' : String(cell);
+      });
+    });
+    result.push({
+      sheetName: sh.getName(),
+      rows: rows,
+    });
+  }
+  return result;
+}
+
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getAccidentalidad';
+    const customId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+    const ss = getAccidentalidadSpreadsheet_(customId);
+    if (action === 'ping') {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        sheetNames: ss.getSheets().map(function (s) { return s.getName(); }),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    const sheets = readAllAccidentalidadSheets_(ss);
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetName: ss.getName(),
+      sheets: sheets,
+      timestamp: new Date().toISOString(),
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      message: err.message || String(err),
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+`;

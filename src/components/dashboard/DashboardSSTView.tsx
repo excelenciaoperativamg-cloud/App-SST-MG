@@ -7,6 +7,7 @@ import {
   TrendingUp,
   ArrowRight,
   FileSpreadsheet,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
@@ -18,6 +19,7 @@ import { SedesCostosLineChart } from '../epp/SedesCostosLineChart';
 import { TipoEntregaBarChart } from '../epp/TipoEntregaBarChart';
 import { EPPEspecificoBreakdown } from '../epp/EPPEspecificoBreakdown';
 import { matchEmergencySheetsToSubmenus } from '../../utils/emergencyHelpers';
+import { AccidentalidadView } from './AccidentalidadView';
 
 interface DashboardSSTViewProps {
   onNavigateToView: (view: string, subMenuId?: string) => void;
@@ -47,6 +49,8 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
   const [emergencySheets, setEmergencySheets] = useState<EmergencySheetData[]>(() =>
     storageService.getEmergencySheets()
   );
+
+  const [dashboardTab, setDashboardTab] = useState<'general' | 'accidentalidad'>('general');
 
   // Analytics progressive tabs (General -> Especifico)
   const [activeChartTab, setActiveChartTab] = useState<
@@ -293,6 +297,42 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
         </div>
       </div>
 
+      {/* Top-Level Dashboard Tabs */}
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 w-fit">
+        <button
+          type="button"
+          onClick={() => setDashboardTab('general')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            dashboardTab === 'general'
+              ? 'bg-[#0A2958] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>General SST (EPP y Emergencias)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDashboardTab('accidentalidad')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            dashboardTab === 'accidentalidad'
+              ? 'bg-[#0F766E] text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4" />
+          <span>Accidentalidad</span>
+        </button>
+      </div>
+
+      {dashboardTab === 'accidentalidad' ? (
+        <AccidentalidadView
+          selectedSede={selectedSede}
+          onChangeSede={user?.role === 'admin' ? switchSite : undefined}
+        />
+      ) : (
+        <>
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
@@ -495,6 +535,8 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
           })}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
