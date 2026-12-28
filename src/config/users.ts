@@ -4,6 +4,7 @@ export interface AppUser {
   id: string;
   email: string;
   password: string;
+  passwordHash?: string;
   alternatePasswords?: string[];
   name: string;
   role: Role;

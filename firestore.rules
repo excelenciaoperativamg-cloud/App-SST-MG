@@ -514,7 +514,7 @@ service cloud.firestore {
 
     function isValidSystemUser(data, userId) {
       return data.keys().hasOnly([
-          'id', 'email', 'name', 'role', 'siteId', 'cargo', 'activo', 'updatedAt'
+          'id', 'email', 'name', 'role', 'siteId', 'cargo', 'activo', 'passwordHash', 'updatedAt'
         ]) &&
         data.id is string &&
         data.id == userId &&
@@ -524,6 +524,7 @@ service cloud.firestore {
         data.siteId is string && data.siteId.size() > 0 && data.siteId.size() <= 32 &&
         (!('cargo' in data) || (data.cargo is string && data.cargo.size() <= 160)) &&
         data.activo is bool &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.matches('^[a-f0-9]{64}$'))) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 

@@ -38,7 +38,30 @@ export interface RemoteSystemUser {
   siteId: string;
   cargo: string;
   activo: boolean;
+  passwordHash?: string;
   updatedAt?: string;
+}
+
+const HASH_HEX_RE = /^[a-f0-9]{64}$/;
+
+export async function hashUserPassword(
+  email: string,
+  password: string
+): Promise<string | undefined> {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPass = String(password || '').trim();
+  if (!cleanEmail || !cleanPass) return undefined;
+  if (typeof crypto === 'undefined' || !crypto.subtle) return undefined;
+  try {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(`mg-sst-v1:${cleanEmail}:${cleanPass}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return undefined;
+  }
 }
 
 const VALID_ROLES = new Set<Role>(['admin', 'sst_lead', 'site_lead', 'viewer']);
@@ -196,9 +219,9 @@ function parseRemoteFormPermission(
 }
 
 /**
- * Converts an AppUser into a Firestore-safe profile with NO password fields.
+ * Converts an AppUser into a Firestore-safe profile with NO plaintext password fields.
  */
-function sanitizeSystemUser(user: AppUser): RemoteSystemUser | null {
+async function sanitizeSystemUser(user: AppUser): Promise<RemoteSystemUser | null> {
   const rawEmail = String(user.email || '').trim().toLowerCase();
   if (!rawEmail || rawEmail.length <= 2) return null;
   const email = rawEmail.slice(0, 180);
@@ -211,7 +234,7 @@ function sanitizeSystemUser(user: AppUser): RemoteSystemUser | null {
     .slice(0, 32);
   const cargo = String(user.cargo || 'Usuario SST').trim().slice(0, 160);
 
-  return {
+  const payload: RemoteSystemUser = {
     id: docId,
     email,
     name: name || email,
@@ -221,6 +244,13 @@ function sanitizeSystemUser(user: AppUser): RemoteSystemUser | null {
     activo: user.activo !== false,
     updatedAt: new Date().toISOString(),
   };
+
+  const pwdHash = await hashUserPassword(email, user.password);
+  if (pwdHash && HASH_HEX_RE.test(pwdHash)) {
+    payload.passwordHash = pwdHash;
+  }
+
+  return payload;
 }
 
 function parseRemoteSystemUser(
@@ -231,8 +261,9 @@ function parseRemoteSystemUser(
   if (!email || email.length <= 2) return null;
   const roleRaw = String(data.role || 'viewer') as Role;
   const role: Role = VALID_ROLES.has(roleRaw) ? roleRaw : 'viewer';
+  const rawHash = typeof data.passwordHash === 'string' ? data.passwordHash.trim().toLowerCase() : '';
 
-  return {
+  const parsed: RemoteSystemUser = {
     id: String(data.id || docId).trim() || docId,
     email,
     name: String(data.name || getUsernamePrefix(email) || email).trim(),
@@ -242,11 +273,15 @@ function parseRemoteSystemUser(
     activo: data.activo !== false,
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
   };
+  if (HASH_HEX_RE.test(rawHash)) {
+    parsed.passwordHash = rawHash;
+  }
+  return parsed;
 }
 
 export const permissionsFirebaseService = {
   async loadRemoteFormPermissions(
-    timeoutMs = 5000
+    timeoutMs = 8000
   ): Promise<Partial<FormPermissionsMap> | null> {
     const ready = await ensureSession();
     if (!ready || !db) return null;
@@ -312,7 +347,7 @@ export const permissionsFirebaseService = {
     }
   },
 
-  async loadRemoteSystemUsers(timeoutMs = 5000): Promise<RemoteSystemUser[] | null> {
+  async loadRemoteSystemUsers(timeoutMs = 8000): Promise<RemoteSystemUser[] | null> {
     const ready = await ensureSession();
     if (!ready || !db) return null;
 
@@ -340,7 +375,7 @@ export const permissionsFirebaseService = {
     const ready = await ensureSession();
     if (!ready || !db) return false;
 
-    const payload = sanitizeSystemUser(user);
+    const payload = await sanitizeSystemUser(user);
     if (!payload) return false;
     const path = `${SYSTEM_USERS_COLLECTION}/${payload.id}`;
 
@@ -375,8 +410,8 @@ export const permissionsFirebaseService = {
     try {
       const batch = writeBatch(db);
       const seen = new Set<string>();
-      for (const u of users.slice(0, 100)) {
-        const payload = sanitizeSystemUser(u);
+      const payloads = await Promise.all(users.slice(0, 100).map((u) => sanitizeSystemUser(u)));
+      for (const payload of payloads) {
         if (!payload || seen.has(payload.id)) continue;
         seen.add(payload.id);
         batch.set(doc(db, SYSTEM_USERS_COLLECTION, payload.id), payload);

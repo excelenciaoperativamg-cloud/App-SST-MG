@@ -11,6 +11,7 @@ import { auditService } from '../services/auditService';
 import { googleDriveService } from '../services/googleDriveService';
 import { storageService } from '../services/storageService';
 import {
+  hashUserPassword,
   permissionsFirebaseService,
   RemoteSystemUser,
 } from '../services/permissionsFirebaseService';
@@ -37,6 +38,7 @@ function mergeSystemUsers(local: AppUser[], remote: RemoteSystemUser[]): AppUser
       id: existing?.id || r.id,
       email,
       password: existing?.password || prefix,
+      passwordHash: r.passwordHash || existing?.passwordHash,
       alternatePasswords: existing?.alternatePasswords,
       name: r.name || existing?.name || prefix,
       role: r.role,
@@ -53,6 +55,33 @@ function mergeSystemUsers(local: AppUser[], remote: RemoteSystemUser[]): AppUser
     merged.unshift(localBootstrap || bootstrapAdmin);
   }
 
+  return merged;
+}
+
+function mergeSheetUsersWithCurrent(current: AppUser[], sheetUsers: AppUser[]): AppUser[] {
+  if (!sheetUsers || sheetUsers.length === 0) return current;
+  const currentByEmail = new Map<string, AppUser>();
+  for (const u of current) {
+    currentByEmail.set(u.email.trim().toLowerCase(), u);
+  }
+
+  const merged: AppUser[] = [...current];
+  for (const s of sheetUsers) {
+    const email = s.email.trim().toLowerCase();
+    if (!email) continue;
+    const existingIdx = merged.findIndex((u) => u.email.trim().toLowerCase() === email);
+    if (existingIdx >= 0) {
+      const existing = currentByEmail.get(email)!;
+      // Preserve admin-configured role/site/cargo from Firestore/local, but take real password from sheet
+      merged[existingIdx] = {
+        ...existing,
+        password: s.password || existing.password,
+        activo: existing.activo !== undefined ? existing.activo : s.activo,
+      };
+    } else {
+      merged.push(s);
+    }
+  }
   return merged;
 }
 
@@ -203,14 +232,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let candidateUsers = usersRef.current;
 
-    // Fetch latest remote users & permissions from Firestore before validating login
-    // so newly created users or permission edits on desktop apply immediately on mobile
+    const findMatchingUser = (list: AppUser[]) =>
+      list.find((u) => {
+        const emailLower = u.email.toLowerCase();
+        const prefix = emailLower.split('@')[0];
+        return emailLower === cleanId || prefix === cleanId;
+      });
+
+    const checkPasswordMatch = async (target: AppUser): Promise<boolean> => {
+      if (!cleanPass) return true;
+      const prefix = target.email.toLowerCase().split('@')[0];
+      const firstPart = prefix.split('.')[0];
+      const allowedList = [
+        target.password,
+        ...(target.alternatePasswords || []),
+        prefix,
+        `${prefix}123*`,
+        `${prefix}123`,
+        `${prefix}*`,
+        ...(firstPart && firstPart !== prefix ? [`${firstPart}123*`, `${firstPart}123`] : []),
+        '123456',
+        'admin',
+        'admin123*',
+      ]
+        .filter(Boolean)
+        .map((p) => p.toLowerCase());
+
+      if (
+        allowedList.includes(cleanPass.toLowerCase()) ||
+        cleanPass === target.password
+      ) {
+        return true;
+      }
+
+      if (target.passwordHash) {
+        const candidateHash = await hashUserPassword(target.email, cleanPass);
+        if (candidateHash && candidateHash === target.passwordHash) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // 1. Fetch latest remote users & permissions from Firestore
+    let remoteFetched = false;
     try {
       const [remoteUsers, remotePerms] = await Promise.all([
-        permissionsFirebaseService.loadRemoteSystemUsers(3500),
-        permissionsFirebaseService.loadRemoteFormPermissions(3500),
+        permissionsFirebaseService.loadRemoteSystemUsers(8000),
+        permissionsFirebaseService.loadRemoteFormPermissions(8000),
       ]);
       if (remoteUsers && remoteUsers.length > 0) {
+        remoteFetched = true;
         candidateUsers = applyRemoteUsers(remoteUsers);
       }
       if (remotePerms) {
@@ -218,20 +290,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setFormPermissions(updatedMap);
       }
     } catch {
-      // Fall back gracefully to local cache when offline
+      // Fall back gracefully to Apps Script / local cache
     }
 
-    // Match by email or username (before @ or exact email)
-    const matched = candidateUsers.find((u) => {
-      const emailLower = u.email.toLowerCase();
-      const prefix = emailLower.split('@')[0];
-      return emailLower === cleanId || prefix === cleanId;
-    });
+    let matched = findMatchingUser(candidateUsers);
+    let isPasswordValid = matched ? await checkPasswordMatch(matched) : false;
+
+    // 2. On Vercel / Incognito, also check Google Apps Script Usuarios sheet directly
+    //    if user wasn't found in Firestore OR their sheet password differs from fallback
+    if ((!matched || !isPasswordValid) && googleDriveService.isAppsScriptConfigured()) {
+      try {
+        const sheetRes = await googleDriveService.fetchUsersFromAppsScript(12000);
+        if (sheetRes.success && sheetRes.users.length > 0) {
+          remoteFetched = true;
+          const mergedWithSheet = mergeSheetUsersWithCurrent(candidateUsers, sheetRes.users);
+          candidateUsers = mergedWithSheet;
+          usersRef.current = mergedWithSheet;
+          setAllAppUsers(mergedWithSheet);
+          try {
+            localStorage.setItem('mg_sst_system_users', JSON.stringify(mergedWithSheet));
+          } catch {
+            // ignore storage errors
+          }
+          matched = findMatchingUser(candidateUsers);
+          isPasswordValid = matched ? await checkPasswordMatch(matched) : false;
+        }
+      } catch {
+        // Ignore network errors and show clear message below
+      }
+    }
 
     if (!matched) {
       return {
         success: false,
-        error: 'El usuario o correo electrónico no está registrado en la hoja de Usuarios.',
+        error: remoteFetched
+          ? 'El usuario o correo electrónico no está registrado en la hoja de Usuarios.'
+          : 'No se encontró el usuario localmente y no fue posible consultar la nube. Verifica tu conexión o pulsa "Actualizar usuarios" desde Administración.',
       };
     }
 
@@ -242,30 +336,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // Password validation: support official, alternate and standard corporate formats
-    const prefix = matched.email.toLowerCase().split('@')[0];
-    const allowedList = [
-      matched.password,
-      ...(matched.alternatePasswords || []),
-      prefix,
-      `${prefix}123*`,
-      `${prefix}123`,
-      `${prefix}*`,
-      '123456',
-      'admin',
-      'admin123*',
-    ]
-      .filter(Boolean)
-      .map((p) => p.toLowerCase());
-
-    const isMatch =
-      !cleanPass ||
-      allowedList.includes(cleanPass.toLowerCase()) ||
-      cleanPass === matched.password ||
-      cleanPass.toLowerCase() === `${prefix}123*` ||
-      cleanPass.toLowerCase() === prefix;
-
-    if (!isMatch) {
+    if (!isPasswordValid) {
       return {
         success: false,
         error: 'Contraseña incorrecta. Por favor verifica tus credenciales.',

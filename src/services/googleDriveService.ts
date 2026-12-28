@@ -941,6 +941,49 @@ export const googleDriveService = {
   },
 
   /**
+   * Lightweight read-only fetch of users from the deployed Apps Script Web App.
+   * Works in Incognito on Vercel even before Firebase Auth is established.
+   * Does not write back to Firestore.
+   */
+  async fetchUsersFromAppsScript(
+    timeoutMs = 12000
+  ): Promise<{ success: boolean; users: AppUser[]; message?: string }> {
+    const targetUrl = this.getAppsScriptUrl().trim();
+    if (!targetUrl || !targetUrl.startsWith('https://script.google.com/')) {
+      return { success: false, users: [], message: 'Apps Script no configurado.' };
+    }
+
+    try {
+      const separator = targetUrl.includes('?') ? '&' : '?';
+      const res = await fetchWithTimeout(
+        `${targetUrl}${separator}action=getAll`,
+        { method: 'GET', redirect: 'follow' },
+        timeoutMs
+      );
+      if (!res.ok) {
+        return { success: false, users: [], message: `HTTP ${res.status}` };
+      }
+      const data = await res.json();
+      if (!data?.success || !Array.isArray(data.usuarios) || data.usuarios.length === 0) {
+        return { success: false, users: [], message: 'No se encontraron usuarios en la hoja.' };
+      }
+      const headers = Object.keys(data.usuarios[0]);
+      const rows = [
+        headers,
+        ...data.usuarios.map((u: Record<string, any>) => headers.map((h) => u[h] ?? '')),
+      ];
+      const parsed = this.parseUsersRows(rows);
+      return { success: parsed.length > 0, users: parsed };
+    } catch (err: any) {
+      return {
+        success: false,
+        users: [],
+        message: err?.name === 'AbortError' ? 'Tiempo de espera agotado.' : err?.message,
+      };
+    }
+  },
+
+  /**
    * Append a new delivery record to Google Sheets in Drive: "Entrega Epp´s MG" -> "Entrega Epp´s"
    * Automatically uses Google Apps Script Web App if configured (works on mobile & incognito),
    * or falls back to Google Sheets API v4 if signed in via OAuth.

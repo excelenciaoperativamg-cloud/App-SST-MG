@@ -229,6 +229,7 @@
         "siteId": { "type": "string", "maxLength": 32 },
         "cargo": { "type": "string", "maxLength": 160 },
         "activo": { "type": "boolean" },
+        "passwordHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "email", "name", "role", "siteId", "activo"]
