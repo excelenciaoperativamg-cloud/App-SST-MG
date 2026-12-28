@@ -50,7 +50,15 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
     storageService.getEmergencySheets()
   );
 
+  const isAdmin = user?.role === 'admin';
   const [dashboardTab, setDashboardTab] = useState<'general' | 'accidentalidad'>('general');
+
+  // Ensure non-admin users never remain on the Accidentalidad tab
+  useEffect(() => {
+    if (!isAdmin && dashboardTab === 'accidentalidad') {
+      setDashboardTab('general');
+    }
+  }, [isAdmin, dashboardTab]);
 
   // Analytics progressive tabs (General -> Especifico)
   const [activeChartTab, setActiveChartTab] = useState<
@@ -62,10 +70,9 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
     new Date().getFullYear()
   );
 
-  const selectedSede =
-    user?.role === 'admin'
-      ? activeSiteId || 'TODAS'
-      : user?.siteId || 'MG-MG';
+  const selectedSede = isAdmin
+    ? activeSiteId || 'TODAS'
+    : user?.siteId || 'MG-MG';
 
   useEffect(() => {
     const refresh = () => {
@@ -297,39 +304,41 @@ export const DashboardSSTView: React.FC<DashboardSSTViewProps> = ({
         </div>
       </div>
 
-      {/* Top-Level Dashboard Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 w-fit">
-        <button
-          type="button"
-          onClick={() => setDashboardTab('general')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-            dashboardTab === 'general'
-              ? 'bg-[#0A2958] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4" />
-          <span>General SST (EPP y Emergencias)</span>
-        </button>
+      {/* Top-Level Dashboard Tabs (Accidentalidad solo visible para administrador) */}
+      {isAdmin && (
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 w-fit">
+          <button
+            type="button"
+            onClick={() => setDashboardTab('general')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              dashboardTab === 'general'
+                ? 'bg-[#0A2958] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>General SST (EPP y Emergencias)</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setDashboardTab('accidentalidad')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-            dashboardTab === 'accidentalidad'
-              ? 'bg-[#0F766E] text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <AlertTriangle className="w-4 h-4" />
-          <span>Accidentalidad</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setDashboardTab('accidentalidad')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              dashboardTab === 'accidentalidad'
+                ? 'bg-[#0F766E] text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4" />
+            <span>Accidentalidad</span>
+          </button>
+        </div>
+      )}
 
-      {dashboardTab === 'accidentalidad' ? (
+      {isAdmin && dashboardTab === 'accidentalidad' ? (
         <AccidentalidadView
           selectedSede={selectedSede}
-          onChangeSede={user?.role === 'admin' ? switchSite : undefined}
+          onChangeSede={switchSite}
         />
       ) : (
         <>
