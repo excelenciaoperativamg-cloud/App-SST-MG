@@ -41,10 +41,6 @@ export const HVEscalerasView: React.FC = () => {
   const { user, canEdit, canAdmin, activeSiteId } = useAuth();
   const { sedes } = useSST();
 
-  const isAdmin = user?.role === 'admin';
-  const lockedSede =
-    !isAdmin && user?.siteId && user.siteId !== 'TODAS' ? user.siteId : '';
-
   const [activeSubTab, setActiveSubTab] = useState<
     'hojas_vida' | 'especificaciones' | 'inspeccion'
   >('hojas_vida');
@@ -56,7 +52,7 @@ export const HVEscalerasView: React.FC = () => {
   );
   const [search, setSearch] = useState('');
   const [sedeFilter, setSedeFilter] = useState<string>(
-    lockedSede || activeSiteId || 'TODAS'
+    activeSiteId || 'TODAS'
   );
   const [estadoFilter, setEstadoFilter] = useState<
     'TODOS' | 'APTO' | 'NO_APTO' | 'SIN_INSPECCION'
@@ -88,18 +84,15 @@ export const HVEscalerasView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (lockedSede) {
-      setSedeFilter(lockedSede);
-    } else if (activeSiteId) {
+    if (user?.role === 'admin' && activeSiteId) {
       setSedeFilter(activeSiteId);
     }
-  }, [lockedSede, activeSiteId]);
+  }, [user?.role, activeSiteId]);
 
   const scopedItems = useMemo(() => {
-    const effectiveSede = lockedSede || sedeFilter;
     return items.filter((item) => {
-      if (effectiveSede && effectiveSede !== 'TODAS') {
-        const target = effectiveSede.trim().toUpperCase();
+      if (sedeFilter && sedeFilter !== 'TODAS') {
+        const target = sedeFilter.trim().toUpperCase();
         const matchesSede =
           String(item.sedeId || '').trim().toUpperCase() === target ||
           String(item.centroTrabajo || '').trim().toUpperCase().includes(target);
@@ -107,7 +100,7 @@ export const HVEscalerasView: React.FC = () => {
       }
       return true;
     });
-  }, [items, lockedSede, sedeFilter]);
+  }, [items, sedeFilter]);
 
   const stats = useMemo(() => {
     let aptas = 0;
@@ -351,12 +344,11 @@ export const HVEscalerasView: React.FC = () => {
 
           <div className="md:col-span-3">
             <select
-              value={lockedSede || sedeFilter}
-              disabled={Boolean(lockedSede)}
+              value={sedeFilter}
               onChange={(e) => setSedeFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:bg-white focus:border-[#008C56] focus:outline-none disabled:opacity-70"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:bg-white focus:border-[#008C56] focus:outline-none"
             >
-              {!lockedSede && <option value="TODAS">Todas las sedes</option>}
+              <option value="TODAS">Todas las sedes</option>
               {sedes.map((s) => (
                 <option key={s.id} value={s.codigo}>
                   {formatSedeShort(s.codigo)}
@@ -574,7 +566,7 @@ export const HVEscalerasView: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         recordToEdit={recordToEdit}
-        defaultSedeId={lockedSede || sedeFilter}
+        defaultSedeId={sedeFilter}
         onSaved={(saved) =>
           setBanner({
             type: 'success',

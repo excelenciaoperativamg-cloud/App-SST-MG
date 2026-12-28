@@ -555,40 +555,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {/* Inactive Modules Section: Módulos Inactivos */}
-          <div>
-            <div className="flex items-center justify-between px-3 mb-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Módulos Inactivos (Fase 2)
-              </p>
-              <span className="text-[9px] font-bold text-slate-400 bg-white/5 border border-white/10 px-1.5 py-0.2 rounded">
-                INACTIVOS
-              </span>
-            </div>
+          {/* Inactive Modules Section: Módulos Inactivos (Admin Only) */}
+          {user?.role === 'admin' && (
+            <div>
+              <div className="flex items-center justify-between px-3 mb-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Módulos Inactivos (Fase 2)
+                </p>
+                <span className="text-[9px] font-bold text-slate-400 bg-white/5 border border-white/10 px-1.5 py-0.2 rounded">
+                  INACTIVOS
+                </span>
+              </div>
 
-            <div className="space-y-1">
-              {INACTIVE_MODULES.map((mod) => (
-                <div
-                  key={mod.id}
-                  onClick={() => onNavigate(`inactive_${mod.id}`)}
-                  className={`flex w-full items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
-                    activeView === `inactive_${mod.id}`
-                      ? 'bg-white/15 text-white'
-                      : 'text-slate-400 hover:text-slate-300 hover:bg-white/5'
-                  }`}
-                  title={`${mod.nombre} se encuentra inactivo por directriz de implementación`}
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
-                    <span className="truncate">{mod.nombre}</span>
+              <div className="space-y-1">
+                {INACTIVE_MODULES.map((mod) => (
+                  <div
+                    key={mod.id}
+                    onClick={() => onNavigate(`inactive_${mod.id}`)}
+                    className={`flex w-full items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                      activeView === `inactive_${mod.id}`
+                        ? 'bg-white/15 text-white'
+                        : 'text-slate-400 hover:text-slate-300 hover:bg-white/5'
+                    }`}
+                    title={`${mod.nombre} se encuentra inactivo por directriz de implementación`}
+                  >
+                    <div className="flex items-center gap-2 truncate">
+                      <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                      <span className="truncate">{mod.nombre}</span>
+                    </div>
+                    <span className="text-[9px] text-slate-400 bg-white/5 px-1.5 py-0.2 rounded shrink-0">
+                      Inactivo
+                    </span>
                   </div>
-                  <span className="text-[9px] text-slate-400 bg-white/5 px-1.5 py-0.2 rounded shrink-0">
-                    Inactivo
-                  </span>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* System & Operations (Admin Only) */}
           {user?.role === 'admin' && (

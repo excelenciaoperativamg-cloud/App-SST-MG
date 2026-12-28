@@ -41,10 +41,6 @@ export const PermisoTSAView: React.FC = () => {
   const { user, canEdit, canAdmin, activeSiteId } = useAuth();
   const { sedes } = useSST();
 
-  const isAdmin = user?.role === 'admin';
-  const lockedSede =
-    !isAdmin && user?.siteId && user.siteId !== 'TODAS' ? user.siteId : '';
-
   const [activeTab, setActiveTab] = useState<PermisoTSATab>('permiso');
   const [permisos, setPermisos] = useState<PermisoTSARecord[]>(() =>
     storageService.getAlturasPermisosTSA()
@@ -55,7 +51,7 @@ export const PermisoTSAView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [sedeFilter, setSedeFilter] = useState<string>(
-    lockedSede || activeSiteId || 'TODAS'
+    activeSiteId || 'TODAS'
   );
 
   const [isPermisoModalOpen, setIsPermisoModalOpen] = useState(false);
@@ -90,11 +86,12 @@ export const PermisoTSAView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (lockedSede) setSedeFilter(lockedSede);
-    else if (activeSiteId) setSedeFilter(activeSiteId);
-  }, [lockedSede, activeSiteId]);
+    if (user?.role === 'admin' && activeSiteId) {
+      setSedeFilter(activeSiteId);
+    }
+  }, [user?.role, activeSiteId]);
 
-  const effectiveSede = lockedSede || sedeFilter;
+  const effectiveSede = sedeFilter;
 
   const filteredPermisos = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -396,20 +393,18 @@ export const PermisoTSAView: React.FC = () => {
             className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-800 focus:border-[#008C56] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-100"
           />
         </div>
-        {!lockedSede && (
-          <select
-            value={sedeFilter}
-            onChange={(e) => setSedeFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#008C56] focus:outline-none"
-          >
-            <option value="TODAS">Todas las sedes</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.codigo}>
-                {formatSedeShort(s.codigo)}
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          value={sedeFilter}
+          onChange={(e) => setSedeFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#008C56] focus:outline-none"
+        >
+          <option value="TODAS">Todas las sedes</option>
+          {sedes.map((s) => (
+            <option key={s.id} value={s.codigo}>
+              {formatSedeShort(s.codigo)}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Tables */}

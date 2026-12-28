@@ -85,37 +85,45 @@ export const PESVModuleView: React.FC = () => {
   const isAdmin = canAdmin();
   const canEditPesv = canEdit();
 
-  // Strictly enforce SG-SST site rules:
-  // - Admin can view all ('TODAS') or filter any sede (synced with Header activeSiteId)
-  // - Non-admin is locked strictly to their logged-in SG-SST sede (e.g., MG-HA -> HA)
-  const lockedUserPesvSede = useMemo(() => {
-    if (isAdmin) return null;
-    const mapped = mapSgsstSiteToPesv(sgsstUser?.siteId);
-    return mapped === 'TODAS' ? 'HA' : mapped;
-  }, [isAdmin, sgsstUser?.siteId]);
+  // As a module rule, PESV allows viewing and registering records for ANY sede.
+  const lockedUserPesvSede: string | null = null;
 
-  const sedeFilter = useMemo(() => {
-    if (!isAdmin && lockedUserPesvSede) return lockedUserPesvSede;
-    return mapSgsstSiteToPesv(activeSiteId);
-  }, [isAdmin, lockedUserPesvSede, activeSiteId]);
+  const [pesvSedeFilter, setPesvSedeFilter] = useState<string>(() =>
+    mapSgsstSiteToPesv(activeSiteId) || 'TODAS'
+  );
+
+  useEffect(() => {
+    if (isAdmin) {
+      setPesvSedeFilter(mapSgsstSiteToPesv(activeSiteId) || 'TODAS');
+    }
+  }, [isAdmin, activeSiteId]);
+
+  const sedeFilter = pesvSedeFilter || 'TODAS';
 
   const allowedSedes = useMemo<PesvSede[]>(() => {
-    if (!isAdmin && lockedUserPesvSede) return [lockedUserPesvSede];
     const base = [...PESV_SEDES];
     if (sedeFilter !== 'TODAS' && !base.includes(sedeFilter)) {
       base.push(sedeFilter);
     }
     return base;
-  }, [isAdmin, lockedUserPesvSede, sedeFilter]);
+  }, [sedeFilter]);
 
-  const handleAdminSedeChange = (pesvSedeCode: string) => {
-    if (!isAdmin) return;
-    if (pesvSedeCode === 'TODAS') {
-      switchSite('TODAS');
-    } else if (pesvSedeCode === 'HA' || pesvSedeCode === 'SC' || pesvSedeCode === 'MG' || pesvSedeCode === 'JA' || pesvSedeCode === 'ER') {
-      switchSite(`MG-${pesvSedeCode}`);
-    } else {
-      switchSite(pesvSedeCode);
+  const handlePesvSedeChange = (pesvSedeCode: string) => {
+    setPesvSedeFilter(pesvSedeCode || 'TODAS');
+    if (isAdmin) {
+      if (pesvSedeCode === 'TODAS') {
+        switchSite('TODAS');
+      } else if (
+        pesvSedeCode === 'HA' ||
+        pesvSedeCode === 'SC' ||
+        pesvSedeCode === 'MG' ||
+        pesvSedeCode === 'JA' ||
+        pesvSedeCode === 'ER'
+      ) {
+        switchSite(`MG-${pesvSedeCode}`);
+      } else {
+        switchSite(pesvSedeCode);
+      }
     }
   };
 
@@ -151,10 +159,7 @@ export const PESVModuleView: React.FC = () => {
     return names.length > 0 ? names : PESV_DEFAULT_AREAS;
   }, [areasList]);
 
-  const scopedFirestoreSede = useMemo(
-    () => (!isAdmin && lockedUserPesvSede ? lockedUserPesvSede : null),
-    [isAdmin, lockedUserPesvSede]
-  );
+  const scopedFirestoreSede = null;
 
   const loadAll = useCallback(
     async (silent = false) => {
@@ -303,17 +308,14 @@ export const PESVModuleView: React.FC = () => {
     };
   }, [loadAll, scopedFirestoreSede, sgsstUser?.role, sgsstUser?.siteId]);
 
-  // Strict site filtering helper
+  // Site filtering helper (interactive for all authorized PESV users)
   const sedeOk = useCallback(
     <T extends { sede: string }>(row: T) => {
       const rowSede = mapSgsstSiteToPesv(row.sede);
-      if (!isAdmin && lockedUserPesvSede) {
-        return rowSede === lockedUserPesvSede;
-      }
       if (sedeFilter === 'TODAS') return true;
       return rowSede === sedeFilter;
     },
-    [isAdmin, lockedUserPesvSede, sedeFilter]
+    [sedeFilter]
   );
 
   const workerMap = useMemo(() => {
@@ -333,17 +335,14 @@ export const PESVModuleView: React.FC = () => {
     [workerMap]
   );
 
-  // Scoped datasets (strictly isolated by sede for non-admins)
+  // Scoped datasets based on active filter
   const filteredWorkers = useMemo(() => workers.filter(sedeOk), [workers, sedeOk]);
   const filteredVehicles = useMemo(() => vehicles.filter(sedeOk), [vehicles, sedeOk]);
   const filteredTickets = useMemo(() => tickets.filter(sedeOk), [tickets, sedeOk]);
   const filteredDocs = useMemo(() => docs.filter(sedeOk), [docs, sedeOk]);
 
-  // Inventory rows: admin sees all 3 PESV sedes + TOTAL MG; non-admin sees strictly their own sede
-  const inventorySedesToShow = useMemo<PesvSede[]>(() => {
-    if (!isAdmin && lockedUserPesvSede) return [lockedUserPesvSede];
-    return PESV_SEDES;
-  }, [isAdmin, lockedUserPesvSede]);
+  // Inventory rows: show all PESV sedes
+  const inventorySedesToShow = useMemo<PesvSede[]>(() => PESV_SEDES, []);
 
   // Dashboard computed KPIs & alerts
   const dashboardMetrics = useMemo(() => {
@@ -521,34 +520,25 @@ export const PESVModuleView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sede Control: Admin can switch, non-admin is locked strictly to SG-SST site */}
-            {isAdmin ? (
-              <div className="inline-flex items-center gap-2 rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs">
-                <Building2 className="w-4 h-4 text-emerald-300" />
-                <select
-                  aria-label="Sede PESV"
-                  value={sedeFilter}
-                  onChange={(e) => handleAdminSedeChange(e.target.value)}
-                  className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
-                >
-                  <option value="TODAS" className="text-slate-900">
-                    Todas (HA · SC · MG)
+            {/* Sede Control: All authorized PESV users can filter/register any sede */}
+            <div className="inline-flex items-center gap-2 rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs">
+              <Building2 className="w-4 h-4 text-emerald-300" />
+              <select
+                aria-label="Sede PESV"
+                value={sedeFilter}
+                onChange={(e) => handlePesvSedeChange(e.target.value)}
+                className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
+              >
+                <option value="TODAS" className="text-slate-900">
+                  Todas las sedes ({PESV_SEDES.join(' · ')})
+                </option>
+                {PESV_SEDES.map((s) => (
+                  <option key={s} value={s} className="text-slate-900">
+                    MG-{s} ({s})
                   </option>
-                  {PESV_SEDES.map((s) => (
-                    <option key={s} value={s} className="text-slate-900">
-                      MG-{s} ({s})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-2 rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs font-bold text-white">
-                <Building2 className="w-4 h-4 text-amber-300" />
-                <span>
-                  {sgsstUser?.siteId} ({sedeFilter}) · Sede Fija
-                </span>
-              </div>
-            )}
+                ))}
+              </select>
+            </div>
 
             <button
               type="button"
@@ -705,7 +695,7 @@ export const PESVModuleView: React.FC = () => {
               </h2>
               <p className="text-xs text-slate-500">
                 Alertas e indicadores de movilidad segura de{' '}
-                {isAdmin && sedeFilter === 'TODAS' ? 'todas las sedes' : `sede ${sedeFilter}`}.
+                {sedeFilter === 'TODAS' ? 'todas las sedes' : `sede ${sedeFilter}`}.
               </p>
             </div>
             <span className="inline-flex items-center px-3 py-1 rounded-lg bg-blue-50 border border-blue-200 text-xs font-bold text-[#0A2958] self-start sm:self-auto">
@@ -782,10 +772,10 @@ export const PESVModuleView: React.FC = () => {
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
               <div className="text-xs font-semibold text-slate-500">Sedes</div>
               <div className="text-2xl font-black text-[#0A2958] mt-1 tabular-nums">
-                {isAdmin && sedeFilter === 'TODAS' ? 3 : 1}
+                {sedeFilter === 'TODAS' ? PESV_SEDES.length : 1}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {isAdmin && sedeFilter === 'TODAS' ? 'HA · SC · MG' : `Sede ${sedeFilter}`}
+                {sedeFilter === 'TODAS' ? PESV_SEDES.join(' · ') : `Sede ${sedeFilter}`}
               </div>
             </div>
           </div>
@@ -827,24 +817,20 @@ export const PESVModuleView: React.FC = () => {
                       </tr>
                     );
                   })}
-                  {isAdmin && (
-                    <tr className="bg-slate-50 font-black text-[#0A2958]">
-                      <td className="px-3.5 py-2.5">TOTAL MG</td>
-                      {PESV_VEHICLE_TYPES.map((type) => (
-                        <td key={type} className="px-3.5 py-2.5 text-center">
-                          {vehicles.filter((v) => v.tipo === type).length}
-                        </td>
-                      ))}
-                      <td className="px-3.5 py-2.5 text-right">{vehicles.length}</td>
-                    </tr>
-                  )}
+                  <tr className="bg-slate-50 font-black text-[#0A2958]">
+                    <td className="px-3.5 py-2.5">TOTAL MG</td>
+                    {PESV_VEHICLE_TYPES.map((type) => (
+                      <td key={type} className="px-3.5 py-2.5 text-center">
+                        {vehicles.filter((v) => v.tipo === type).length}
+                      </td>
+                    ))}
+                    <td className="px-3.5 py-2.5 text-right">{vehicles.length}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
             <p className="text-[11px] text-slate-500">
-              {isAdmin
-                ? 'Como Administrador puedes consultar el consolidado de todas las sedes.'
-                : `Mostrando exclusivamente los vehículos de tu sede asignada (${sedeFilter}).`}
+              En PESV se permite consultar y registrar información de cualquier sede ({PESV_SEDES.join(', ')}).
             </p>
           </div>
 
@@ -1776,7 +1762,7 @@ export const PESVModuleView: React.FC = () => {
       {vehicleModal.open && (
         <PesvVehicleModal
           editing={vehicleModal.editing}
-          workers={filteredWorkers}
+          workers={workers}
           allVehicles={vehicles}
           areas={areaNames}
           allowedSedes={allowedSedes}
@@ -1794,8 +1780,8 @@ export const PESVModuleView: React.FC = () => {
 
       {ticketModalOpen && (
         <PesvTicketModal
-          workers={filteredWorkers}
-          vehicles={filteredVehicles}
+          workers={workers}
+          vehicles={vehicles}
           allowedSedes={allowedSedes}
           isAdmin={isAdmin}
           lockedSede={lockedUserPesvSede}
@@ -2073,7 +2059,7 @@ const PesvWorkerModal: React.FC<{
     editing?.area && editing.area !== 'Por definir' ? editing.area : ''
   );
   const [sede, setSede] = useState<string>(
-    !isAdmin && lockedSede ? lockedSede : editing?.sede || allowedSedes[0] || ''
+    editing?.sede || allowedSedes[0] || ''
   );
   const [tipoUsuario, setTipoUsuario] = useState(editing?.tipo_usuario || 'Trabajador');
   const [estado, setEstado] = useState(editing?.estado || 'Activo');
@@ -2083,12 +2069,7 @@ const PesvWorkerModal: React.FC<{
   const [maestroAlert, setMaestroAlert] = useState<string | null>(null);
 
   const allMaestroWorkers = useMemo(() => storageService.getWorkers(), []);
-  const scopedMaestroWorkers = useMemo(() => {
-    if (isAdmin || !lockedSede) return allMaestroWorkers;
-    return allMaestroWorkers.filter(
-      (w) => mapSgsstSiteToPesv(w.sedeId) === lockedSede
-    );
-  }, [allMaestroWorkers, isAdmin, lockedSede]);
+  const scopedMaestroWorkers = allMaestroWorkers;
 
   const applyMaestroWorker = (found: PersonnelWorker) => {
     const mappedSede = mapSgsstSiteToPesv(found.sedeId);
@@ -2097,9 +2078,7 @@ const PesvWorkerModal: React.FC<{
     setMaestroAlert(null);
     setCedula(String(found.cedula).trim());
     setNombre(String(found.nombre).trim());
-    if (isAdmin) {
-      setSede(effectiveSede);
-    }
+    setSede(effectiveSede);
     if (!area && found.area) {
       const matchedArea = areas.find(
         (a) => a.toLowerCase() === String(found.area).trim().toLowerCase()
@@ -2169,7 +2148,7 @@ const PesvWorkerModal: React.FC<{
     setModalError(null);
     setSaving(true);
     try {
-      const effectiveSede = !isAdmin && lockedSede ? lockedSede : sede;
+      const effectiveSede = sede;
       await pesvService.saveWorker(
         {
           nombre: nombre.trim().replace(/\s+/g, ' '),
@@ -2311,12 +2290,11 @@ const PesvWorkerModal: React.FC<{
             <select
               required
               value={sede}
-              disabled={!isAdmin}
               onChange={(e) => setSede(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl disabled:bg-slate-100 disabled:text-slate-600"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
             >
               <option value="">Seleccione...</option>
-              {(isAdmin && sede && !allowedSedes.includes(sede)
+              {(sede && !allowedSedes.includes(sede)
                 ? [...allowedSedes, sede]
                 : allowedSedes
               ).map((s) => (
@@ -2392,7 +2370,7 @@ const PesvVehicleModal: React.FC<{
   const [workerId, setWorkerId] = useState(editing?.trabajador_id || '');
   const [area, setArea] = useState(editing?.area || '');
   const [sede, setSede] = useState<string>(
-    !isAdmin && lockedSede ? lockedSede : editing?.sede || allowedSedes[0] || ''
+    editing?.sede || allowedSedes[0] || ''
   );
   const [soat, setSoat] = useState(editing?.soat_vencimiento || '');
   const [tecno, setTecno] = useState(editing?.tecnomecanica_vencimiento || '');
@@ -2427,9 +2405,9 @@ const PesvVehicleModal: React.FC<{
     setSaving(true);
     try {
       const worker = workers.find((w) => w.id === workerId);
-      if (!worker) throw new Error('Selecciona un responsable válido de tu sede.');
+      if (!worker) throw new Error('Selecciona un responsable válido.');
 
-      const effectiveSede = !isAdmin && lockedSede ? lockedSede : sede;
+      const effectiveSede = sede;
 
       const cleanPlaca = isInternal ? null : placa.trim().toUpperCase();
       if (!isInternal && !cleanPlaca) {
@@ -2581,7 +2559,7 @@ const PesvVehicleModal: React.FC<{
                 setWorkerId(e.target.value);
                 const w = workers.find((x) => x.id === e.target.value);
                 if (w) {
-                  if (isAdmin) setSede(w.sede);
+                  setSede(w.sede);
                   if (!area && w.area && areas.includes(w.area)) setArea(w.area);
                 }
               }}
@@ -2619,12 +2597,11 @@ const PesvVehicleModal: React.FC<{
             <select
               required
               value={sede}
-              disabled={!isAdmin}
               onChange={(e) => setSede(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl disabled:bg-slate-100 disabled:text-slate-600"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
             >
               <option value="">Seleccione...</option>
-              {(isAdmin && sede && !allowedSedes.includes(sede)
+              {(sede && !allowedSedes.includes(sede)
                 ? [...allowedSedes, sede]
                 : allowedSedes
               ).map((s) => (
@@ -2713,9 +2690,7 @@ const PesvTicketModal: React.FC<{
   onSaved: (ticket: PesvTicket, worker: PesvWorker, vehicle: PesvVehicle) => Promise<void>;
   onError: (msg: string) => void;
 }> = ({ workers, vehicles, allowedSedes, isAdmin, lockedSede, onClose, onSaved, onError }) => {
-  const [sede, setSede] = useState<string>(
-    !isAdmin && lockedSede ? lockedSede : allowedSedes[0] || ''
-  );
+  const [sede, setSede] = useState<string>(allowedSedes[0] || '');
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [workerId, setWorkerId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -2750,7 +2725,7 @@ const PesvTicketModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setModalError(null);
-    const effectiveSede = !isAdmin && lockedSede ? lockedSede : sede;
+    const effectiveSede = sede;
     const worker = workers.find((w) => w.id === workerId);
     const vehicle = vehicles.find((v) => v.id === vehicleId);
 
@@ -2818,9 +2793,8 @@ const PesvTicketModal: React.FC<{
               <select
                 required
                 value={sede}
-                disabled={!isAdmin}
                 onChange={(e) => setSede(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl disabled:bg-slate-100 disabled:text-slate-600"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
               >
                 <option value="">Seleccione...</option>
                 {allowedSedes.map((s) => (
@@ -2856,7 +2830,7 @@ const PesvTicketModal: React.FC<{
                   const id = e.target.value;
                   setWorkerId(id);
                   const w = workers.find((x) => x.id === id);
-                  if (w && isAdmin) setSede(w.sede);
+                  if (w) setSede(w.sede);
                   const matchedVehicle = vehicles.find((v) => v.trabajador_id === id);
                   if (matchedVehicle) setVehicleId(matchedVehicle.id);
                 }}
@@ -2881,7 +2855,7 @@ const PesvTicketModal: React.FC<{
                   const v = vehicles.find((x) => x.id === vid);
                   if (v) {
                     setWorkerId(v.trabajador_id);
-                    if (isAdmin) setSede(v.sede);
+                    setSede(v.sede);
                   }
                 }}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"

@@ -119,7 +119,6 @@ function MainApp() {
   React.useEffect(() => {
     if (!isAuthenticated || !user || user.role === 'admin') return;
     if (activePermissionKey && canViewModule(activePermissionKey)) return;
-    if (activeView.startsWith('inactive_')) return;
 
     const firstAllowed = ORDERED_MODULE_ROUTES.find((r) => canViewModule(r.key));
     if (firstAllowed) {
@@ -347,7 +346,7 @@ function MainApp() {
 
             {activeView === 'permissions' && user?.role === 'admin' && <PermissionsView />}
 
-            {activeView.startsWith('inactive_') && (
+            {activeView.startsWith('inactive_') && user?.role === 'admin' && (
               <InactiveModuleNotice onGoToEPP={() => setActiveView('epp_delivery')} />
             )}
 

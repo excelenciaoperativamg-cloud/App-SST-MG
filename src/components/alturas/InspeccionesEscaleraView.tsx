@@ -34,16 +34,12 @@ export const InspeccionesEscaleraView: React.FC = () => {
   const { user, canEdit, canAdmin, activeSiteId } = useAuth();
   const { sedes } = useSST();
 
-  const isAdmin = user?.role === 'admin';
-  const lockedSede =
-    !isAdmin && user?.siteId && user.siteId !== 'TODAS' ? user.siteId : '';
-
   const [items, setItems] = useState<EscaleraInspeccionFormato[]>(() =>
     storageService.getAlturasInspeccionesEscalera()
   );
   const [search, setSearch] = useState('');
   const [sedeFilter, setSedeFilter] = useState<string>(
-    lockedSede || activeSiteId || 'TODAS'
+    activeSiteId || 'TODAS'
   );
   const [resultadoFilter, setResultadoFilter] = useState<'TODOS' | 'SI' | 'NO'>(
     'TODOS'
@@ -70,18 +66,18 @@ export const InspeccionesEscaleraView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (lockedSede) setSedeFilter(lockedSede);
-    else if (activeSiteId) setSedeFilter(activeSiteId);
-  }, [lockedSede, activeSiteId]);
+    if (user?.role === 'admin' && activeSiteId) {
+      setSedeFilter(activeSiteId);
+    }
+  }, [user?.role, activeSiteId]);
 
   const scopedItems = useMemo(() => {
-    const effectiveSede = lockedSede || sedeFilter;
-    if (!effectiveSede || effectiveSede === 'TODAS') return items;
-    const target = effectiveSede.trim().toUpperCase();
+    if (!sedeFilter || sedeFilter === 'TODAS') return items;
+    const target = sedeFilter.trim().toUpperCase();
     return items.filter(
       (i) => String(i.sedeId || '').trim().toUpperCase() === target
     );
-  }, [items, lockedSede, sedeFilter]);
+  }, [items, sedeFilter]);
 
   const stats = useMemo(() => {
     let aptas = 0;
@@ -267,12 +263,11 @@ export const InspeccionesEscaleraView: React.FC = () => {
 
           <div className="md:col-span-3">
             <select
-              value={lockedSede || sedeFilter}
-              disabled={Boolean(lockedSede)}
+              value={sedeFilter}
               onChange={(e) => setSedeFilter(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:bg-white focus:border-[#008C56] focus:outline-none disabled:opacity-70"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:bg-white focus:border-[#008C56] focus:outline-none"
             >
-              {!lockedSede && <option value="TODAS">Todas las sedes</option>}
+              <option value="TODAS">Todas las sedes</option>
               {sedes.map((s) => (
                 <option key={s.id} value={s.codigo}>
                   {formatSedeShort(s.codigo)}
@@ -468,7 +463,7 @@ export const InspeccionesEscaleraView: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         recordToEdit={recordToEdit}
-        defaultSedeId={lockedSede || sedeFilter}
+        defaultSedeId={sedeFilter}
         onSaved={(saved) =>
           setBanner({
             type: 'success',

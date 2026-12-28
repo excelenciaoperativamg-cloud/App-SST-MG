@@ -144,7 +144,7 @@ export const PESV_NO_PLATE_TYPES = [
   'Bicicleta',
 ] as const;
 
-export const PESV_SEDES: PesvSede[] = ['HA', 'SC', 'MG'];
+export const PESV_SEDES: PesvSede[] = ['HA', 'SC', 'MG', 'JA', 'ER'];
 
 export const PESV_DEFAULT_AREAS = [
   'Alstroemerias',
