@@ -387,8 +387,8 @@ export const PermisoTSAView: React.FC = () => {
               activeTab === 'permiso'
                 ? 'Buscar por consecutivo, lugar, actividad o responsable...'
                 : activeTab === 'sistemas_acceso'
-                ? 'Buscar por código, tipo, serial, marca o responsable...'
-                : 'Buscar por bloque/invernadero, labor o responsable...'
+                ? 'Buscar por sede, área o responsable...'
+                : 'Buscar por sede, área, bloque o responsable...'
             }
             className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-800 focus:border-[#008C56] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-100"
           />
@@ -567,14 +567,10 @@ export const PermisoTSAView: React.FC = () => {
                   <tr>
                     <th className="px-4 py-3">Fecha</th>
                     <th className="px-4 py-3">Sede</th>
-                    <th className="px-4 py-3">
-                      {activeTab === 'invernaderos'
-                        ? 'Bloque / Invernadero'
-                        : 'Sistema / Código'}
-                    </th>
-                    <th className="px-4 py-3">
-                      {activeTab === 'invernaderos' ? 'Labor / Clima' : 'Marca / Serial'}
-                    </th>
+                    <th className="px-4 py-3">Área</th>
+                    {activeTab === 'invernaderos' && (
+                      <th className="px-4 py-3">Bloque</th>
+                    )}
                     <th className="px-4 py-3">Responsable</th>
                     <th className="px-4 py-3">Concepto</th>
                     <th className="px-4 py-3 text-right">Acciones</th>
@@ -589,33 +585,16 @@ export const PermisoTSAView: React.FC = () => {
                       <td className="px-4 py-3 font-semibold text-slate-700 whitespace-nowrap">
                         {c.sedeId}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="font-bold text-[#0A2958]">
-                          {activeTab === 'invernaderos'
-                            ? c.bloqueInvernadero || '—'
-                            : c.identificadorEquipo || '—'}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {activeTab === 'invernaderos'
-                            ? c.naveSector || c.area || '—'
-                            : c.tipoSistemaAcceso || '—'}
-                        </div>
+                      <td className="px-4 py-3 text-slate-800">
+                        {c.area || '—'}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="text-slate-800 truncate max-w-[180px]">
-                          {activeTab === 'invernaderos'
-                            ? c.laborARealizar || '—'
-                            : `${c.marca || '—'}${c.serial ? ` · ${c.serial}` : ''}`}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {activeTab === 'invernaderos'
-                            ? c.condicionClimatica || ''
-                            : c.ubicacionEspecifica || ''}
-                        </div>
-                      </td>
+                      {activeTab === 'invernaderos' && (
+                        <td className="px-4 py-3 font-bold text-[#0A2958]">
+                          {c.bloqueInvernadero || '—'}
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-slate-700">
                         <div className="font-medium">{c.responsableNombre || '—'}</div>
-                        <div className="text-[11px] text-slate-500">{c.cargo || ''}</div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         {c.enOptimasCondiciones === 'SI' ? (

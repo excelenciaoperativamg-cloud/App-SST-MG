@@ -83,6 +83,8 @@ export interface InspeccionEscaleraItemDef {
   id: string;
   aspecto: string;
   detalle?: string;
+  grupo?: string;
+  subgrupo?: string;
 }
 
 export const INSPECCION_ESCALERA_ITEMS: InspeccionEscaleraItemDef[] = [
@@ -206,106 +208,274 @@ export type RespuestaTSA = 'SI' | 'NO' | 'NA' | '';
 
 export type EstadoPermisoTSA = 'VIGENTE' | 'CERRADO' | 'SUSPENDIDO';
 
+export type EstadoElementoEPP = 'B' | 'M' | '';
+
+export interface ElementosEPPVerificacion {
+  arnes: EstadoElementoEPP;
+  eslinga1: EstadoElementoEPP;
+  eslinga2: EstadoElementoEPP;
+  cascoTipoII: EstadoElementoEPP;
+  barbuquejo: EstadoElementoEPP;
+  lentesSeguridad: EstadoElementoEPP;
+  guantes: EstadoElementoEPP;
+  portaherramientas: EstadoElementoEPP;
+  botaMilitar: EstadoElementoEPP;
+}
+
+export const PERMISO_TSA_ELEMENTOS_ESTADO: { key: keyof ElementosEPPVerificacion; label: string }[] = [
+  { key: 'arnes', label: '(1) Arnés' },
+  { key: 'eslinga1', label: '1era eslinga' },
+  { key: 'eslinga2', label: '2da eslinga' },
+  { key: 'cascoTipoII', label: '(1) Casco Tipo II' },
+  { key: 'barbuquejo', label: '(1) Barbuquejo' },
+  { key: 'lentesSeguridad', label: '(1) Lentes de seguridad' },
+  { key: 'guantes', label: '(1) Guantes' },
+  { key: 'portaherramientas', label: '(1) Portaherramientas' },
+  { key: 'botaMilitar', label: 'Bota tipo Militar' },
+];
+
+export const EMPTY_ELEMENTOS_EPP: ElementosEPPVerificacion = {
+  arnes: '',
+  eslinga1: '',
+  eslinga2: '',
+  cascoTipoII: '',
+  barbuquejo: '',
+  lentesSeguridad: '',
+  guantes: '',
+  portaherramientas: '',
+  botaMilitar: '',
+};
+
 export interface TrabajadorAutorizadoTSA {
   id: string;
   nombre: string;
   cedula: string;
   cargo: string;
-  vigenciaCursoAlturas: string;
+  arl?: string;
+  saludOptima?: 'SI' | 'NO' | '';
   aptoMedico: 'SI' | 'NO' | '';
+  afiliadoSS?: 'SI' | 'NO' | '';
+  certificadoVigente?: 'SI' | 'NO' | '';
+  vigenciaCursoAlturas: string;
+  elementos?: ElementosEPPVerificacion;
   firma: string;
 }
 
 export interface VerificacionTSADef {
   id: string;
+  grupo?: string;
   label: string;
   detalle?: string;
 }
 
+export const PERMISO_TSA_INSTRUCCIONES: string[] = [
+  'Uso permanente del equipo de protección contra caídas, el cual deberá estar anclado a la línea de vida o puntos de anclaje certificados.',
+  'Mantener señalizada el área de trabajo.',
+  'No trabajar fuera del área establecida para la labor, prohibido movilizar andamios, escaleras y elevadores de personal con personas dentro.',
+  'Garantizar la supervisión permanente a nivel del piso, por parte de una persona debidamente capacitada y certificada.',
+  'Si se realizan labores en áreas descubiertas y empieza a llover se debe suspender la labor de manera INMEDIATA.',
+  'Dar cumplimiento a la totalidad de los ítems relacionados a continuación.',
+];
+
+// EQUIPOS DE PROTECCIÓN CONTRA CAÍDAS (7 ítems)
+export const PERMISO_TSA_EPCC_ITEMS: VerificacionTSADef[] = [
+  {
+    id: 'epcc-esl-1',
+    grupo: 'ESLINGAS',
+    label:
+      'Las eslingas contra caídas son certificadas, con una longitud máxima de 1.8 m y cuentan con gancho de sistema de cierre de doble seguridad. No tienen desgaste excesivo, piezas ausentes o flojas, partes deshilachadas o con presencia de quemaduras.',
+  },
+  {
+    id: 'epcc-esl-2',
+    grupo: 'ESLINGAS',
+    label:
+      'Las eslingas de posicionamiento son certificadas y cuentan con gancho de sistema de cierre de doble seguridad. No tienen desgaste excesivo, piezas ausentes o flojas, partes deshilachadas o con presencia de quemaduras.',
+  },
+  {
+    id: 'epcc-esl-3',
+    grupo: 'ESLINGAS',
+    label:
+      'En caso de realizar trabajos en cubiertas, se cuenta con eslinga (s) con absorbedor de energía, con gancho de sistema de doble seguridad, que no presenten: desgaste, piezas ausentes o flojas, partes deshilachadas o con presencia de quemaduras.',
+  },
+  {
+    id: 'epcc-anc-1',
+    grupo: 'ANCLAJES Y LÍNEAS DE VIDA CERTIFICADAS',
+    label:
+      'Las líneas de vida portátiles no presentan: fibras cortadas, desgastadas, deshilachadas, uniones no contempladas en el diseño original, añadiduras, quemaduras, extremo libre deshilachado o marcas generadas por contacto con productos químicos.',
+  },
+  {
+    id: 'epcc-anc-2',
+    grupo: 'ANCLAJES Y LÍNEAS DE VIDA CERTIFICADAS',
+    label:
+      'Las líneas de vida fijas no presentan: fibras cortadas, desgastadas, deshilachadas, uniones no contempladas en el diseño original o añadiduras.',
+  },
+  {
+    id: 'epcc-anc-3',
+    grupo: 'ANCLAJES Y LÍNEAS DE VIDA CERTIFICADAS',
+    label:
+      'La línea de vida vertical, cuenta con arrestador de caídas automático en su función de bloqueo, compatible para las líneas de vida que se utilizan.',
+  },
+  {
+    id: 'epcc-mos-1',
+    grupo: 'MOSQUETONES',
+    label:
+      'Los mosquetones son de mínimo doble seguro y de cierre con bloqueo automático y certificados. No presentan óxido o corrosión excesivo.',
+  },
+];
+
+// SISTEMAS DE ACCESO (4 filas)
+export interface SistemaAccesoCheckItem {
+  id: string;
+  utilizara: 'SI' | 'NO' | '';
+  cumple: 'CUMPLE' | 'NO CUMPLE' | '';
+  observaciones: string;
+  cual?: string;
+}
+
+export const PERMISO_TSA_SISTEMAS_ACCESO_ITEMS: { id: string; label: string; isOther?: boolean }[] = [
+  { id: 'sa-andamios', label: 'ANDAMIOS' },
+  { id: 'sa-escaleras', label: 'ESCALERAS' },
+  { id: 'sa-elevadores', label: 'ELEVADORES' },
+  { id: 'sa-otro', label: 'Otro, ¿Cuál?', isOther: true },
+];
+
+// VERIFICACIÓN DE CONDICIONES (16 ítems en 6 grupos)
 export const PERMISO_TSA_VERIFICACIONES: VerificacionTSADef[] = [
+  // Líneas de vida
   {
-    id: 'ptsa-1',
-    label: 'Los trabajadores cuentan con certificado vigente de trabajo seguro en alturas y seguridad social al día.',
+    id: 'vc-lv-1',
+    grupo: 'Líneas de vida',
+    label: 'Se cuenta con un número suficiente de líneas de vida (cuerdas) necesarias para realizar la labor.',
   },
   {
-    id: 'ptsa-2',
-    label: 'Se verificó aptitud médica ocupacional vigente para trabajo en alturas.',
+    id: 'vc-lv-2',
+    grupo: 'Líneas de vida',
+    label: 'Las cuerdas para línea de vida están en buen estado, sin añadiduras ni desgarro del material.',
   },
   {
-    id: 'ptsa-3',
-    label: 'Se realizó la charla preoperacional de seguridad y análisis de trabajo seguro (ATS).',
+    id: 'vc-lv-3',
+    grupo: 'Líneas de vida',
+    label: 'La cuerda para línea de vida cuenta con un mosquetón en uno de los extremos para ser asegurada.',
+  },
+  // Invernaderos
+  {
+    id: 'vc-inv-1',
+    grupo: 'Invernaderos',
+    label: 'Los invernaderos a trabajar cuentan con sistema de línea soporte para instalación de líneas de vida.',
   },
   {
-    id: 'ptsa-4',
-    label: 'El área de trabajo se encuentra delimitada, señalizada y libre de personal ajeno a la actividad.',
+    id: 'vc-inv-2',
+    grupo: 'Invernaderos',
+    label: 'Las cerchas de los invernaderos están en buen estado y permiten la movilización segura del equipo de trabajo.',
   },
   {
-    id: 'ptsa-5',
-    label: 'Las condiciones climáticas son seguras (sin lluvia, tormenta eléctrica ni vientos fuertes).',
+    id: 'vc-inv-3',
+    grupo: 'Invernaderos',
+    label: 'Se aplicó la lista de chequeo para invernaderos y cumple para realizar la labor.',
+  },
+  // Zona de trabajo
+  {
+    id: 'vc-zt-1',
+    grupo: 'Zona de trabajo',
+    label: 'Se han instalado cintas, barreras o barandas para aislar la zona y no permitir el paso de vehículos o personas.',
   },
   {
-    id: 'ptsa-6',
-    label: 'Se inspeccionó previamente el sistema de acceso (escalera, andamio, plataforma o línea de vida).',
+    id: 'vc-zt-2',
+    grupo: 'Zona de trabajo',
+    label: 'Se garantiza la aplicación del procedimiento de trabajo seguro para labores en invernaderos a menos de 7 metros de proximidad a líneas de media tensión.',
   },
   {
-    id: 'ptsa-7',
-    label: 'Los puntos de anclaje y líneas de vida están certificados, inspeccionados y en buen estado.',
+    id: 'vc-zt-3',
+    grupo: 'Zona de trabajo',
+    label: 'Se garantizan óptimas condiciones climáticas para el desarrollo de la labor.',
+  },
+  // Elementos de trabajo
+  {
+    id: 'vc-et-1',
+    grupo: 'Elementos de trabajo',
+    label: 'Los elementos y herramientas para realizar la labor se encuentran en buenas condiciones.',
   },
   {
-    id: 'ptsa-8',
-    label: 'Los equipos de protección contra caídas (arnés, eslinga, conectores, casco con barbuquejo) fueron inspeccionados.',
+    id: 'vc-et-2',
+    grupo: 'Elementos de trabajo',
+    label: 'Se cuenta con escaleras dieléctricas para realizar la labor.',
+  },
+  // Trabajo en cubiertas
+  {
+    id: 'vc-tc-1',
+    grupo: 'Trabajo en cubiertas',
+    label: 'La cubierta está en buen estado para su tránsito.',
   },
   {
-    id: 'ptsa-9',
-    label: 'Se identificaron y controlaron peligros eléctricos, redes energizadas o estructuras inestables.',
+    id: 'vc-tc-2',
+    grupo: 'Trabajo en cubiertas',
+    label: 'Se cuenta con línea de vida conectada a anclaje fijo certificado.',
+  },
+  // Personas
+  {
+    id: 'vc-per-1',
+    grupo: 'Personas',
+    label: 'Las personas encargadas de ejecutar la labor han recibido instrucciones para realizarla en forma segura.',
   },
   {
-    id: 'ptsa-10',
-    label: 'Se cuenta con ayudante de seguridad en el área cuando la labor lo requiere.',
+    id: 'vc-per-2',
+    grupo: 'Personas',
+    label: 'Se verifica la integridad de los puntos de anclaje por trabajador.',
   },
   {
-    id: 'ptsa-11',
-    label: 'Se dispone de plan de rescate, botiquín de trauma y medios de comunicación operativos.',
-  },
-  {
-    id: 'ptsa-12',
-    label: 'Las herramientas y materiales están asegurados para evitar caída de objetos.',
+    id: 'vc-per-3',
+    grupo: 'Personas',
+    label: 'Se supervisa la labor durante la ejecución de la labor.',
   },
 ];
 
 export const PERMISO_TSA_EPP_ITEMS: { id: string; label: string }[] = [
-  { id: 'epp-casco', label: 'Casco con barbuquejo' },
-  { id: 'epp-arnes', label: 'Arnés de cuerpo completo' },
-  { id: 'epp-eslinga', label: 'Eslinga con absorbedor de energía' },
-  { id: 'epp-posicionamiento', label: 'Eslinga de posicionamiento' },
-  { id: 'epp-freno', label: 'Freno / arrestador de caídas' },
-  { id: 'epp-gafas', label: 'Gafas de seguridad' },
-  { id: 'epp-guantes', label: 'Guantes antideslizantes' },
-  { id: 'epp-botas', label: 'Botas de seguridad' },
-  { id: 'epp-chaleco', label: 'Chaleco reflectivo' },
-  { id: 'epp-auditiva', label: 'Protección auditiva' },
+  { id: 'epp-casco', label: 'Casco Tipo II' },
+  { id: 'epp-barbuquejo', label: 'Barbuquejo' },
+  { id: 'epp-arnes', label: 'Arnés' },
+  { id: 'epp-eslinga1', label: '1era eslinga' },
+  { id: 'epp-eslinga2', label: '2da eslinga' },
+  { id: 'epp-lentes', label: 'Lentes de seguridad' },
+  { id: 'epp-guantes', label: 'Guantes' },
+  { id: 'epp-portaherramientas', label: 'Portaherramientas' },
+  { id: 'epp-botas', label: 'Bota tipo Militar' },
 ];
 
+// RIESGOS ASOCIADOS (9 ítems exactos del formato oficial)
 export const PERMISO_TSA_PELIGROS_ITEMS: { id: string; label: string }[] = [
-  { id: 'pel-caida-distinto', label: 'Caída a distinto nivel' },
-  { id: 'pel-caida-objetos', label: 'Caída de objetos' },
-  { id: 'pel-electrico', label: 'Riesgo eléctrico / líneas aéreas' },
-  { id: 'pel-climatico', label: 'Condiciones climáticas adversas' },
-  { id: 'pel-superficie', label: 'Superficies húmedas, frágiles o inestables' },
-  { id: 'pel-biomecanico', label: 'Sobreesfuerzo / postura prolongada' },
-  { id: 'pel-mecanico', label: 'Atrapamiento o golpes con herramientas' },
-  { id: 'pel-quimico', label: 'Exposición a agroquímicos o polvos' },
+  { id: 'ra-quimico', label: 'QUÍMICO' },
+  { id: 'ra-biomecanico', label: 'BIOMECÁNICO' },
+  { id: 'ra-electrico', label: 'ELÉCTRICO: Líneas de media tensión a menos de 7 metros del área de trabajo' },
+  { id: 'ra-mecanico', label: 'MECÁNICO' },
+  { id: 'ra-locativo', label: 'LOCATIVO' },
+  { id: 'ra-caliente', label: 'TRABAJO EN CALIENTE' },
+  { id: 'ra-fisico', label: 'FÍSICO' },
+  { id: 'ra-confinados', label: 'ESPACIOS CONFINADOS' },
+  { id: 'ra-otro', label: 'OTRO' },
 ];
 
 export const SISTEMAS_ACCESO_TIPOS = [
-  'Escalera de extensión dieléctrica',
-  'Escalera de tijera',
-  'Escalera fija / tipo gato',
-  'Andamio certificado',
-  'Plataforma elevadora / manlift',
-  'Línea de vida / sistema de anclaje',
+  'Andamios',
+  'Escaleras',
+  'Elevadores',
   'Otro sistema de acceso',
 ];
+
+export interface ATSPasoTSA {
+  id: string;
+  paso: string;
+  peligros: string;
+  controles: string;
+}
+
+export interface RescateTSA {
+  elementosRescate: 'SI' | 'NO' | '';
+  elementosRescateNombres: string;
+  botiquinTipoB: 'SI' | 'NO' | '';
+  botiquinNombres: string;
+  personalRescate: 'SI' | 'NO' | '';
+  personalRescateNombres: string;
+}
 
 export interface PermisoTSARecord {
   id: string;
@@ -318,6 +488,7 @@ export interface PermisoTSARecord {
   area: string;
   lugarExacto: string;
   fechaTrabajo: string;
+  fechaFin?: string;
   horaInicio: string;
   horaFin: string;
   alturaAproximada: string;
@@ -325,28 +496,68 @@ export interface PermisoTSARecord {
   sistemaAcceso: string;
   descripcionTarea: string;
 
-  // Trabajadores autorizados
+  // Revisiones iniciales y responsables generales
+  docsSeguridadSocialId?: 'SI' | 'NO' | '';
+  tipoTrabajoRutinario?: 'RUTINARIO' | 'NO RUTINARIO' | '';
+  tipoPersonal?: 'PROPIO' | 'CONTRATISTA' | '';
+  adminPPPCCEmpresa?: string;
+  adminPPPCCContratista?: string;
+  coordinadorTSAContratista?: string;
+
+  // Equipos de protección contra caídas (ESLINGAS, ANCLAJES, MOSQUETONES)
+  epccChecks?: Record<string, { respuesta: RespuestaTSA; observaciones: string }>;
+
+  // Sistemas de acceso (matriz oficial)
+  sistemasAccesoChecks?: Record<string, SistemaAccesoCheckItem>;
+
+  // Trabajadores autorizados y Ayudantes de seguridad
   trabajadores: TrabajadorAutorizadoTSA[];
+  ayudantesSeguridad?: TrabajadorAutorizadoTSA[];
 
-  // EPP y peligros seleccionados
-  eppSeleccionados: string[];
-  peligrosSeleccionados: string[];
-  controlesAdicionales: string;
+  // Análisis de Trabajo Seguro (ATS) y Herramientas
+  atsPasos?: ATSPasoTSA[];
+  herramientasTrabajo?: string;
 
-  // Verificaciones previas (SI / NO / NA)
+  // Condiciones previas y líneas de vida
+  numLineasVida?: string;
   verificaciones: Record<string, { respuesta: RespuestaTSA; observaciones: string }>;
 
-  // Responsables y firmas
+  // EPP y peligros / riesgos asociados
+  eppSeleccionados: string[];
+  peligrosSeleccionados: string[];
+  otroRiesgoTexto?: string;
+  controlesAdicionales: string;
+
+  // Emergencia y rescate
+  emergenciaJefe?: string;
+  emergenciaJefeTel?: string;
+  emergenciaBrigadista?: string;
+  emergenciaBrigadistaTel?: string;
+  emergenciaOtro?: string;
+  rescate?: RescateTSA;
+
+  // Observaciones adicionales
+  observacionesAdicionales?: string;
+
+  // Responsables y firmas (4 bloques oficiales)
+  jefeAreaAutoriza?: string;
+  firmaJefeArea?: string;
   ayudanteSeguridad: string;
+  firmaAyudanteSeguridad?: string;
   coordinadorTSA: string;
   firmaCoordinador: string;
   responsableEmision: string;
   cargoEmision: string;
   firmaEmision: string;
+  firmaCoordinadorContratista?: string;
 
-  // Estado y cierre del permiso
+  // Estado, cierre y suspensión
   estado: EstadoPermisoTSA;
+  nombreCierre?: string;
+  firmaCierre?: string;
+  fechaSuspension?: string;
   horaCierre?: string;
+  autoridadSuspension?: string;
   observacionesCierre?: string;
   novedadesEmergencia?: string;
 
@@ -359,104 +570,297 @@ export interface PermisoTSARecord {
 export type TipoChecklistTSA = 'sistemas_acceso' | 'invernaderos';
 
 export const CHECKLIST_SISTEMAS_ACCESO_ITEMS: InspeccionEscaleraItemDef[] = [
+  // ANDAMIOS (8 ítems)
   {
-    id: 'sa-1',
-    aspecto: 'El sistema de acceso cuenta con identificación legible, etiqueta de capacidad de carga y trazabilidad.',
+    id: 'sa-and-1',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Cuenta con base firme y nivelada',
   },
   {
-    id: 'sa-2',
-    aspecto: 'La estructura (largueros, parales, crucetas, marcos o plataforma) está libre de grietas, fisuras, corrosión o deformaciones.',
+    id: 'sa-and-2',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Llantas con freno en buen estado',
   },
   {
-    id: 'sa-3',
-    aspecto: 'Los peldaños, escalones o superficies de trabajo están completos, firmes, antideslizantes y sin holguras.',
+    id: 'sa-and-3',
+    grupo: 'ANDAMIOS',
+    aspecto: 'El andamio cuenta con el sistema de amarre en sus cuatro (4) extremos.',
   },
   {
-    id: 'sa-4',
-    aspecto: 'Las zapatas antideslizantes, ruedas con freno o bases de nivelación se encuentran en buen estado y operativas.',
+    id: 'sa-and-4',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Cuenta con escalera de acceso seguro.',
   },
   {
-    id: 'sa-5',
-    aspecto: 'Los seguros, trabapeldaños, pasadores, pines, poleas, cuerdas y frenos funcionan correctamente.',
+    id: 'sa-and-5',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Plataforma totalmente entablada',
   },
   {
-    id: 'sa-6',
-    aspecto: 'Barandas, rodapiés y líneas de protección (cuando aplique) están completos, firmes y a la altura reglamentaria.',
+    id: 'sa-and-6',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Tablones sin grietas y amarrados al andamio',
   },
   {
-    id: 'sa-7',
-    aspecto: 'El equipo se encuentra limpio y libre de barro, grasa, aceite, pintura o humedad que afecte su seguridad o aislamiento dieléctrico.',
+    id: 'sa-and-7',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Distancia máxima de 35 cm de separación entre el andamio y el parámetro vertical',
   },
   {
-    id: 'sa-8',
-    aspecto: 'El terreno o superficie de apoyo es firme, estable y nivelado.',
+    id: 'sa-and-8',
+    grupo: 'ANDAMIOS',
+    aspecto: 'Todas las partes (tubos, pernos, tijeras) están sujetas con tornillos, abrazaderas firmes y completas',
+  },
+
+  // ELEVADORES (9 ítems)
+  {
+    id: 'sa-ele-1',
+    grupo: 'ELEVADORES',
+    aspecto: 'Interruptor de encendido y mandos de Subir y Bajar la canastilla se encuentra en buen estado. (Libre de golpes, piezas sueltas o incompletas).',
   },
   {
-    id: 'sa-9',
-    aspecto: 'El sistema de acceso mantiene la inclinación segura (regla 4:1 / 75° en escaleras de extensión) y sobresale mínimo 1 m del punto de acceso.',
+    id: 'sa-ele-2',
+    grupo: 'ELEVADORES',
+    aspecto: 'Las mangueras de los fluidos se encuentran en buen estado. (Libre de fugas).',
   },
   {
-    id: 'sa-10',
-    aspecto: 'Está asegurado contra movimientos involuntarios (amarre superior, vientos, frenos bloqueados o estabilizadores extendidos).',
+    id: 'sa-ele-3',
+    grupo: 'ELEVADORES',
+    aspecto: 'La cadena del elevador se encuentra templada y posicionada en las poleas (SI APLICA)',
   },
   {
-    id: 'sa-11',
-    aspecto: 'La zona de montaje está alejada de puertas, tránsito peatonal/vehicular y redes eléctricas energizadas.',
+    id: 'sa-ele-4',
+    grupo: 'ELEVADORES',
+    aspecto: 'Estructura en óptimas condiciones (Libre de golpes, fisuras o elementos desoldados)',
   },
   {
-    id: 'sa-12',
-    aspecto: 'Se verificó prueba de funcionalidad y el transporte/armado se realiza por personal autorizado (mínimo 2 personas en escaleras extensibles).',
+    id: 'sa-ele-5',
+    grupo: 'ELEVADORES',
+    aspecto: 'El punto de anclaje se encuentra totalmente unido al soporte del elevador. (No se encuentra doblado ni suelto)',
+  },
+  {
+    id: 'sa-ele-6',
+    grupo: 'ELEVADORES',
+    aspecto: 'Los frenos funcionan correctamente y estabilizadores dan la apertura completa',
+  },
+  {
+    id: 'sa-ele-7',
+    grupo: 'ELEVADORES',
+    aspecto: 'El elevador cuenta con mecanismos de emergencia en buen estado.',
+  },
+  {
+    id: 'sa-ele-8',
+    grupo: 'ELEVADORES',
+    aspecto: 'Las barandas laterales que permiten el soporte de la mercancía se encuentran en buen estado.',
+  },
+  {
+    id: 'sa-ele-9',
+    grupo: 'ELEVADORES',
+    aspecto: 'El elevador cuenta con la siguiente señalización visible y en buen estado.',
+  },
+
+  // ESCALERAS — Tipo Avión (4 ítems)
+  {
+    id: 'sa-esc-av-1',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Avión:',
+    aspecto: 'Cuenta con zapatas antideslizantes.',
+  },
+  {
+    id: 'sa-esc-av-2',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Avión:',
+    aspecto: 'Las barandas se encuentran en buen estado.',
+  },
+  {
+    id: 'sa-esc-av-3',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Avión:',
+    aspecto: 'Mecanismo para bloquear las ruedas.',
+  },
+  {
+    id: 'sa-esc-av-4',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Avión:',
+    aspecto: 'Peldaños en buen estado.',
+  },
+
+  // ESCALERAS — Tipo Extensión (4 ítems)
+  {
+    id: 'sa-esc-ex-1',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Extensión:',
+    aspecto: 'Cuenta con zapatas antideslizantes, los largueros, peldaños y traba peldaños se encuentran en perfectas condiciones.',
+  },
+  {
+    id: 'sa-esc-ex-2',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Extensión:',
+    aspecto: 'La base de la escalera, con respecto a la pared no puede estar a una distancia mayor a 1/3 de la altura total de la escalera.',
+  },
+  {
+    id: 'sa-esc-ex-3',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Extensión:',
+    aspecto: 'El punto de apoyo de la escalera, en la parte superior debe sobrepasar 1 metro.',
+  },
+  {
+    id: 'sa-esc-ex-4',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo Extensión:',
+    aspecto: 'La escalera se debe amarrar en la parte superior a un punto fijo.',
+  },
+
+  // ESCALERAS — Tipo A (3 ítems)
+  {
+    id: 'sa-esc-a-1',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo A:',
+    aspecto: 'Cuenta con zapatas antideslizantes',
+  },
+  {
+    id: 'sa-esc-a-2',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo A:',
+    aspecto: 'La escalera se debe amarrar de la parte superior a un punto fijo.',
+  },
+  {
+    id: 'sa-esc-a-3',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Tipo A:',
+    aspecto: 'Cuenta con una persona que sostenga la escalera, en trabajos de más de 2 metros',
+  },
+
+  // ESCALERAS — Fija o Tipo Gato (3 ítems)
+  {
+    id: 'sa-esc-fg-1',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Fija o Tipo Gato:',
+    aspecto: 'Los parales se encuentran en buen estado',
+  },
+  {
+    id: 'sa-esc-fg-2',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Fija o Tipo Gato:',
+    aspecto: 'La estructura y la fijación de la escalera están firmes y se encuentran en buen estado.',
+  },
+  {
+    id: 'sa-esc-fg-3',
+    grupo: 'ESCALERAS (marque según sea el caso)',
+    subgrupo: 'Fija o Tipo Gato:',
+    aspecto: 'La escalera no tiene presencia de óxido',
   },
 ];
 
+export type EvaluacionPosteInvernadero = 'C' | 'NC' | '';
+
+export interface ChecklistTSARespuesta {
+  respuesta: RespuestaTSA;
+  observaciones: string;
+  poste1?: EvaluacionPosteInvernadero;
+  poste2?: EvaluacionPosteInvernadero;
+  poste3?: EvaluacionPosteInvernadero;
+}
+
 export const CHECKLIST_INVERNADEROS_ITEMS: InspeccionEscaleraItemDef[] = [
+  // COLUMNAS (6 ítems)
   {
-    id: 'inv-1',
-    aspecto: 'La estructura metálica o de madera (arcos, postes, cerchas, correas y tensores) no presenta corrosión severa, deformación ni piezas sueltas.',
+    id: 'inv-col-1',
+    grupo: 'COLUMNAS',
+    aspecto:
+      'El sistema TSA tiene el número de columnas completo. Una columna en cada esquina del invernadero y una cada 20 metros como máximo. (Mínimo 6 postes en invernaderos pequeños)',
   },
   {
-    id: 'inv-2',
-    aspecto: 'Las canales recolectoras y soportes de cubierta se encuentran firmes y sin signos de hundimiento o desprendimiento.',
+    id: 'inv-col-2',
+    grupo: 'COLUMNAS',
+    aspecto: 'Cuenta con columnas ya sean propias del invernadero o independientes.',
   },
   {
-    id: 'inv-3',
-    aspecto: 'Los plásticos, polietileno o cubiertas están señalizados como superficie frágil (prohibido caminar directamente sobre el plástico).',
+    id: 'inv-col-3',
+    grupo: 'COLUMNAS',
+    aspecto: 'Las extensiones de las columnas propias del invernadero están libres de torceduras.',
   },
   {
-    id: 'inv-4',
-    aspecto: 'Existen puntos de anclaje, guayas o líneas de vida identificadas, certificadas e inspeccionadas para el tramo a intervenir.',
+    id: 'inv-col-4',
+    grupo: 'COLUMNAS',
+    aspecto:
+      'Los postes de las columnas en madera están libres de grietas con un ancho superior a 5 mm, con una profundidad superior a 1/4 del diámetro mínimo del limatón y/o con longitud de grieta superior a 80 cm?',
   },
   {
-    id: 'inv-5',
-    aspecto: 'Las condiciones climáticas son seguras para el trabajo en cubierta (sin lluvia, tormenta eléctrica ni ráfagas fuertes de viento).',
+    id: 'inv-col-5',
+    grupo: 'COLUMNAS',
+    aspecto: 'Las columnas metálicas están libres de abolladuras y/o torceduras permanentes.',
   },
   {
-    id: 'inv-6',
-    aspecto: 'Las redes eléctricas, luminarias, motores de cortinas y tableros cercanos están revisados, aislados o desenergizados según aplique.',
+    id: 'inv-col-6',
+    grupo: 'COLUMNAS',
+    aspecto: 'Las columnas metálicas están libres de corrosión en alguna parte de su superficie.',
+  },
+
+  // TENSORES (2 ítems)
+  {
+    id: 'inv-ten-1',
+    grupo: 'TENSORES',
+    aspecto: 'Los tensores están libres de corrosión y/o salto de pintura.',
   },
   {
-    id: 'inv-7',
-    aspecto: 'Las tuberías, cables y sistemas antiheladas no obstaculizan ni generan riesgo de caída o tropiezo durante la maniobra.',
+    id: 'inv-ten-2',
+    grupo: 'TENSORES',
+    aspecto: 'Los tensores están mínimo a 3,20 m de distancia de las columnas.',
+  },
+
+  // LÍNEA SOPORTE (7 ítems)
+  {
+    id: 'inv-ls-1',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto: 'La guaya utilizada como línea soporte es mínimo super GX 3/16.',
   },
   {
-    id: 'inv-8',
-    aspecto: 'El terreno de apoyo alrededor y dentro del invernadero es firme, drenado y libre de charcos o superficies resbalosas.',
+    id: 'inv-ls-2',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto:
+      'Los cables que sirven de soporte al sistema TSA están debidamente asegurados en todas las cerchas.',
   },
   {
-    id: 'inv-9',
-    aspecto: 'El acceso al invernadero se realiza mediante sistema certificado (escalera dieléctrica de mínimo 8 m o plataforma adecuada) debidamente asegurado.',
+    id: 'inv-ls-3',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto:
+      'Todos los amarres de cables y tensores están asegurados con dos perros de trabajo pesado, como mínimo, por cable en cada extremo.',
   },
   {
-    id: 'inv-10',
-    aspecto: 'El perímetro inferior del invernadero está delimitado y señalizado para impedir el paso de personal durante la labor.',
+    id: 'inv-ls-4',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto:
+      'Dispone el sistema TSA de la cantidad mínima de líneas soporte? (mínimo 5 y pueden aumentar de acuerdo con el número de columnas correspondiente al tamaño del invernadero).',
   },
   {
-    id: 'inv-11',
-    aspecto: 'Los trabajadores cuentan con EPP completo, protección contra caídas ajustada y herramientas aseguradas.',
+    id: 'inv-ls-5',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto:
+      'Las guayas que sirven de soporte del sistema TSA están libres de torceduras o daños físicos aparentes. (Corrosión)',
   },
   {
-    id: 'inv-12',
-    aspecto: 'Se verificó la disponibilidad del ayudante de seguridad, plan de rescate en invernadero y botiquín de trauma cercano.',
+    id: 'inv-ls-6',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto: 'Todas las guayas de la línea soporte están tensadas.',
+  },
+  {
+    id: 'inv-ls-7',
+    grupo: 'LÍNEA SOPORTE',
+    aspecto: 'No se instalan guayas para ser utilizadas como líneas de vida.',
+  },
+
+  // LÍNEAS DE MEDIA TENSIÓN (2 ítems)
+  {
+    id: 'inv-lmt-1',
+    grupo: 'LÍNEAS DE MEDIA TENSIÓN',
+    aspecto:
+      'Si el invernadero está a menos de 7m de líneas de media tensión, la zona se encuentra señalizada.',
+  },
+  {
+    id: 'inv-lmt-2',
+    grupo: 'LÍNEAS DE MEDIA TENSIÓN',
+    aspecto: 'Se cuenta con seccionadores para desenergizar.',
   },
 ];
 
@@ -491,7 +895,7 @@ export interface InspeccionTSAChecklistRecord {
   firma: string;
 
   // Ítems evaluados
-  items: Record<string, { respuesta: RespuestaTSA; observaciones: string }>;
+  items: Record<string, ChecklistTSARespuesta>;
 
   // Cierre
   enOptimasCondiciones: 'SI' | 'NO' | '';

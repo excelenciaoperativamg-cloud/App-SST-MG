@@ -338,7 +338,7 @@ service cloud.firestore {
 
     match /pesv_trabajadores/{workerId} {
       allow get: if isValidId(workerId) && canReadPesvSede(existing().sede);
-      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+      allow list: if isAnonymousSession() ||
         isAdmin() ||
         isSSTLead() ||
         (isActiveUser() && matchesUserSede(existing().sede));
@@ -366,7 +366,7 @@ service cloud.firestore {
 
     match /pesv_vehiculos/{vehicleId} {
       allow get: if isValidId(vehicleId) && canReadPesvSede(existing().sede);
-      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+      allow list: if isAnonymousSession() ||
         isAdmin() ||
         isSSTLead() ||
         (isActiveUser() && matchesUserSede(existing().sede));
@@ -398,7 +398,7 @@ service cloud.firestore {
 
     match /pesv_comparendos/{ticketId} {
       allow get: if isValidId(ticketId) && canReadPesvSede(existing().sede);
-      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+      allow list: if isAnonymousSession() ||
         isAdmin() ||
         isSSTLead() ||
         (isActiveUser() && matchesUserSede(existing().sede));
@@ -429,7 +429,7 @@ service cloud.firestore {
 
     match /pesv_documentos/{docId} {
       allow get: if isValidId(docId) && canReadPesvSede(existing().sede);
-      allow list: if (isAnonymousSession() && isValidPesvSede(existing().sede)) ||
+      allow list: if isAnonymousSession() ||
         isAdmin() ||
         isSSTLead() ||
         (isActiveUser() && matchesUserSede(existing().sede));
@@ -469,7 +469,7 @@ service cloud.firestore {
     // Non-PII public badge card for single-doc QR lookups by ID (no cedula, no email, no tarjeta_propiedad)
     match /pesv_public_vehicles/{vehicleId} {
       allow get: if isValidId(vehicleId);
-      allow list: if (isActiveUser() || isAnonymousSession()) && isValidPesvSede(existing().sede);
+      allow list: if isActiveUser() || isAnonymousSession();
       allow create: if isValidId(vehicleId) &&
         (isVerifiedUser() || isAnonymousSession()) &&
         isValidPesvPublicVehicle(incoming(), vehicleId) &&

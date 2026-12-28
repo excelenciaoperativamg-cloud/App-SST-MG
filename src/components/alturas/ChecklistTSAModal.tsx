@@ -13,9 +13,10 @@ import {
 import {
   CHECKLIST_INVERNADEROS_ITEMS,
   CHECKLIST_SISTEMAS_ACCESO_ITEMS,
+  ChecklistTSARespuesta,
+  EvaluacionPosteInvernadero,
   InspeccionTSAChecklistRecord,
   RespuestaTSA,
-  SISTEMAS_ACCESO_TIPOS,
   TipoChecklistTSA,
 } from '../../types/alturas';
 import { useAuth } from '../../context/AuthContext';
@@ -37,14 +38,17 @@ interface ChecklistTSAModalProps {
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
-const buildEmptyItems = (tipoLista: TipoChecklistTSA) => {
+const buildEmptyItems = (tipoLista: TipoChecklistTSA): Record<string, ChecklistTSARespuesta> => {
   const source =
     tipoLista === 'invernaderos'
       ? CHECKLIST_INVERNADEROS_ITEMS
       : CHECKLIST_SISTEMAS_ACCESO_ITEMS;
-  const map: Record<string, { respuesta: RespuestaTSA; observaciones: string }> = {};
+  const map: Record<string, ChecklistTSARespuesta> = {};
   source.forEach((it) => {
-    map[it.id] = { respuesta: '', observaciones: '' };
+    map[it.id] =
+      tipoLista === 'invernaderos'
+        ? { respuesta: '', observaciones: '', poste1: '', poste2: '', poste3: '' }
+        : { respuesta: '', observaciones: '' };
   });
   return map;
 };
@@ -80,23 +84,11 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
   const [area, setArea] = useState('');
   const [fechaInspeccion, setFechaInspeccion] = useState(todayISO());
 
-  // Sistemas de acceso
-  const [tipoSistemaAcceso, setTipoSistemaAcceso] = useState(SISTEMAS_ACCESO_TIPOS[0]);
-  const [identificadorEquipo, setIdentificadorEquipo] = useState('');
-  const [marca, setMarca] = useState('');
-  const [serial, setSerial] = useState('');
-  const [ubicacionEspecifica, setUbicacionEspecifica] = useState('');
-
   // Invernaderos
   const [bloqueInvernadero, setBloqueInvernadero] = useState('');
-  const [naveSector, setNaveSector] = useState('');
-  const [laborARealizar, setLaborARealizar] = useState('');
-  const [condicionClimatica, setCondicionClimatica] = useState('Despejado / seco');
-  const [velocidadViento, setVelocidadViento] = useState('');
 
   // Responsable
   const [responsableNombre, setResponsableNombre] = useState('');
-  const [cargo, setCargo] = useState('');
   const [firma, setFirma] = useState('');
 
   // Items
@@ -125,18 +117,8 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
       setSedeId(recordToEdit.sedeId || '');
       setArea(recordToEdit.area || '');
       setFechaInspeccion(recordToEdit.fechaInspeccion || todayISO());
-      setTipoSistemaAcceso(recordToEdit.tipoSistemaAcceso || SISTEMAS_ACCESO_TIPOS[0]);
-      setIdentificadorEquipo(recordToEdit.identificadorEquipo || '');
-      setMarca(recordToEdit.marca || '');
-      setSerial(recordToEdit.serial || '');
-      setUbicacionEspecifica(recordToEdit.ubicacionEspecifica || '');
       setBloqueInvernadero(recordToEdit.bloqueInvernadero || '');
-      setNaveSector(recordToEdit.naveSector || '');
-      setLaborARealizar(recordToEdit.laborARealizar || '');
-      setCondicionClimatica(recordToEdit.condicionClimatica || 'Despejado / seco');
-      setVelocidadViento(recordToEdit.velocidadViento || '');
       setResponsableNombre(recordToEdit.responsableNombre || '');
-      setCargo(recordToEdit.cargo || '');
       setFirma(recordToEdit.firma || '');
       const merged = buildEmptyItems(tipoLista);
       Object.entries(recordToEdit.items || {}).forEach(([k, v]) => {
@@ -157,18 +139,8 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
       setSedeId(initSede);
       setArea(isInvernadero ? 'Invernaderos' : '');
       setFechaInspeccion(todayISO());
-      setTipoSistemaAcceso(SISTEMAS_ACCESO_TIPOS[0]);
-      setIdentificadorEquipo('');
-      setMarca('');
-      setSerial('');
-      setUbicacionEspecifica('');
       setBloqueInvernadero('');
-      setNaveSector('');
-      setLaborARealizar('');
-      setCondicionClimatica('Despejado / seco');
-      setVelocidadViento('');
       setResponsableNombre('');
-      setCargo('');
       setFirma('');
       setItems(buildEmptyItems(tipoLista));
       setEnOptimasCondiciones('');
@@ -207,6 +179,19 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
   }, [responsableNombre, sedeId, responsablesForSede, allResponsables]);
 
   const summary = useMemo(() => {
+    if (isInvernadero) {
+      let c = 0;
+      let nc = 0;
+      itemsDef.forEach((it) => {
+        const entry = items[it.id];
+        (['poste1', 'poste2', 'poste3'] as const).forEach((p) => {
+          const val = entry?.[p];
+          if (val === 'C') c += 1;
+          else if (val === 'NC') nc += 1;
+        });
+      });
+      return { si: c, no: nc, na: 0, answered: c + nc, total: itemsDef.length * 3 };
+    }
     let si = 0;
     let no = 0;
     let na = 0;
@@ -217,7 +202,22 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
       else if (r === 'NA') na += 1;
     });
     return { si, no, na, answered: si + no + na, total: itemsDef.length };
-  }, [items, itemsDef]);
+  }, [items, itemsDef, isInvernadero]);
+
+  const invernaderoGroups = useMemo(() => {
+    if (!isInvernadero) return [];
+    const groups: { grupo: string; items: typeof itemsDef }[] = [];
+    itemsDef.forEach((it) => {
+      const gName = it.grupo || 'GENERAL';
+      const last = groups[groups.length - 1];
+      if (!last || last.grupo !== gName) {
+        groups.push({ grupo: gName, items: [it] });
+      } else {
+        last.items.push(it);
+      }
+    });
+    return groups;
+  }, [isInvernadero, itemsDef]);
 
   if (!isOpen) return null;
 
@@ -225,7 +225,53 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
     setItems((prev) => {
       const next = { ...prev };
       itemsDef.forEach((it) => {
-        next[it.id] = { ...(next[it.id] || { observaciones: '' }), respuesta: 'SI' };
+        if (isInvernadero) {
+          next[it.id] = {
+            ...(next[it.id] || { respuesta: '', observaciones: '' }),
+            poste1: 'C',
+            poste2: 'C',
+            poste3: 'C',
+          };
+        } else {
+          next[it.id] = { ...(next[it.id] || { observaciones: '' }), respuesta: 'SI' };
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleTogglePoste = (
+    itemId: string,
+    poste: 'poste1' | 'poste2' | 'poste3',
+    value: EvaluacionPosteInvernadero
+  ) => {
+    setItems((prev) => {
+      const current = prev[itemId] || {
+        respuesta: '',
+        observaciones: '',
+        poste1: '',
+        poste2: '',
+        poste3: '',
+      };
+      const nextVal: EvaluacionPosteInvernadero = current[poste] === value ? '' : value;
+      return {
+        ...prev,
+        [itemId]: { ...current, [poste]: nextVal },
+      };
+    });
+  };
+
+  const handleMarkPosteColumnAll = (
+    poste: 'poste1' | 'poste2' | 'poste3',
+    value: EvaluacionPosteInvernadero
+  ) => {
+    setItems((prev) => {
+      const next = { ...prev };
+      itemsDef.forEach((it) => {
+        next[it.id] = {
+          ...(next[it.id] || { respuesta: '', observaciones: '', poste1: '', poste2: '', poste3: '' }),
+          [poste]: value,
+        };
       });
       return next;
     });
@@ -239,18 +285,9 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
     sedeId: sedeId.trim(),
     area: area.trim(),
     fechaInspeccion,
-    tipoSistemaAcceso: isInvernadero ? undefined : tipoSistemaAcceso,
-    identificadorEquipo: isInvernadero ? undefined : identificadorEquipo.trim(),
-    marca: isInvernadero ? undefined : marca.trim(),
-    serial: isInvernadero ? undefined : serial.trim(),
-    ubicacionEspecifica: isInvernadero ? undefined : ubicacionEspecifica.trim(),
     bloqueInvernadero: isInvernadero ? bloqueInvernadero.trim() : undefined,
-    naveSector: isInvernadero ? naveSector.trim() : undefined,
-    laborARealizar: isInvernadero ? laborARealizar.trim() : undefined,
-    condicionClimatica: isInvernadero ? condicionClimatica : undefined,
-    velocidadViento: isInvernadero ? velocidadViento.trim() : undefined,
     responsableNombre: responsableNombre.trim(),
-    cargo: cargo.trim(),
+    cargo: '',
     firma,
     items,
     enOptimasCondiciones,
@@ -276,10 +313,6 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
     }
     if (isInvernadero && !bloqueInvernadero.trim()) {
       setErrorMsg('Indica el bloque o nombre del invernadero.');
-      return;
-    }
-    if (!isInvernadero && !identificadorEquipo.trim() && !serial.trim()) {
-      setErrorMsg('Indica el identificador o serial del sistema de acceso.');
       return;
     }
 
@@ -347,7 +380,11 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
               1. Datos generales de la inspección
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div
+              className={`grid grid-cols-1 gap-3 ${
+                isInvernadero ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+              }`}
+            >
               <div>
                 <label className={labelCls}>
                   Sede <span className="text-red-600">*</span>
@@ -388,23 +425,10 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
                   className={inputCls}
                 />
               </div>
-              <div>
-                <label className={labelCls}>Cargo</label>
-                <input
-                  type="text"
-                  value={cargo}
-                  onChange={(e) => setCargo(e.target.value)}
-                  placeholder="Cargo del responsable"
-                  className={inputCls}
-                />
-              </div>
-            </div>
-
-            {isInvernadero ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {isInvernadero && (
                 <div>
                   <label className={labelCls}>
-                    Bloque / invernadero <span className="text-red-600">*</span>
+                    Bloque <span className="text-red-600">*</span>
                   </label>
                   <input
                     type="text"
@@ -415,154 +439,7 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
                     className={inputCls}
                   />
                 </div>
-                <div>
-                  <label className={labelCls}>Nave / sector</label>
-                  <input
-                    type="text"
-                    value={naveSector}
-                    onChange={(e) => setNaveSector(e.target.value)}
-                    placeholder="Ej. Nave 2 - Costado norte"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Condición climática</label>
-                  <select
-                    value={condicionClimatica}
-                    onChange={(e) => setCondicionClimatica(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Despejado / seco">Despejado / seco</option>
-                    <option value="Nublado sin lluvia">Nublado sin lluvia</option>
-                    <option value="Viento moderado">Viento moderado</option>
-                    <option value="Lluvia / tormenta (no apto)">Lluvia / tormenta (no apto)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Velocidad viento (opcional)</label>
-                  <input
-                    type="text"
-                    value={velocidadViento}
-                    onChange={(e) => setVelocidadViento(e.target.value)}
-                    placeholder="Ej. 12 km/h"
-                    className={inputCls}
-                  />
-                </div>
-                <div className="sm:col-span-2 lg:col-span-4">
-                  <label className={labelCls}>Labor a realizar en el invernadero</label>
-                  <input
-                    type="text"
-                    value={laborARealizar}
-                    onChange={(e) => setLaborARealizar(e.target.value)}
-                    placeholder="Ej. Cambio de plástico, reparación de canal, instalación de cortina..."
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="sm:col-span-2">
-                  <label className={labelCls}>Tipo de sistema de acceso</label>
-                  <select
-                    value={tipoSistemaAcceso}
-                    onChange={(e) => setTipoSistemaAcceso(e.target.value)}
-                    className={inputCls}
-                  >
-                    {SISTEMAS_ACCESO_TIPOS.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    Identificador / código <span className="text-red-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={identificadorEquipo}
-                    onChange={(e) => setIdentificadorEquipo(e.target.value)}
-                    placeholder="Ej. ESC-HA-01"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Marca</label>
-                  <input
-                    type="text"
-                    value={marca}
-                    onChange={(e) => setMarca(e.target.value)}
-                    placeholder="Marca del equipo"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Serial</label>
-                  <input
-                    type="text"
-                    value={serial}
-                    onChange={(e) => setSerial(e.target.value)}
-                    placeholder="Número de serie"
-                    className={inputCls}
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className={labelCls}>Ubicación específica</label>
-                  <input
-                    type="text"
-                    value={ubicacionEspecifica}
-                    onChange={(e) => setUbicacionEspecifica(e.target.value)}
-                    placeholder="Lugar donde se inspecciona / utiliza el equipo"
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start pt-1">
-              <div className="md:col-span-5">
-                <label className={labelCls}>
-                  Responsable de la inspección <span className="text-red-600">*</span>
-                </label>
-                <select
-                  required
-                  value={responsableNombre}
-                  onChange={(e) => setResponsableNombre(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">
-                    {sedeId
-                      ? `Seleccionar responsable (${storageService.resolveEmergencySedeCode(sedeId).replace('MG-', 'Sede ')})...`
-                      : 'Seleccionar responsable de la inspección...'}
-                  </option>
-                  {!hasCurrentResponsableInList && responsableNombre && (
-                    <option value={responsableNombre}>{responsableNombre}</option>
-                  )}
-                  {sedeId
-                    ? responsablesForSede.map((item, idx) => (
-                        <option key={`${item.sedeId}-${item.nombre}-${idx}`} value={item.nombre}>
-                          {item.nombre}
-                        </option>
-                      ))
-                    : Object.entries(groupedResponsables).map(([code, list]) => (
-                        <optgroup key={code} label={code.replace('MG-', 'Sede ')}>
-                          {list.map((item, idx) => (
-                            <option key={`${code}-${item.nombre}-${idx}`} value={item.nombre}>
-                              {item.nombre}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                </select>
-              </div>
-              <div className="md:col-span-7">
-                <SignaturePad
-                  label="Firma del responsable de la inspección"
-                  value={firma}
-                  onChange={setFirma}
-                />
-              </div>
+              )}
             </div>
           </section>
 
@@ -571,11 +448,17 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
               <div>
                 <h3 className="text-xs font-black uppercase tracking-wider text-[#008C56]">
-                  2. Aspectos a inspeccionar ({itemsDef.length} ítems)
+                  2. {isInvernadero ? 'Lista de verificación para invernaderos' : 'Aspectos a inspeccionar'} ({itemsDef.length} ítems)
                 </h3>
-                <p className="text-[11px] text-slate-600">
-                  Avance: <strong>{summary.answered}/{summary.total}</strong> · SI: {summary.si} · NO: {summary.no} · N/A: {summary.na}
-                </p>
+                {isInvernadero ? (
+                  <p className="text-[11px] text-slate-600">
+                    Evaluación por poste: <strong>{summary.answered}/{summary.total}</strong> · C (Cumple): {summary.si} · NC (No cumple): {summary.no}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-600">
+                    Avance: <strong>{summary.answered}/{summary.total}</strong> · SI: {summary.si} · NO: {summary.no} · N/A: {summary.na}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -583,72 +466,238 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Marcar todo SI
+                {isInvernadero ? 'Marcar todo C' : 'Marcar todo SI'}
               </button>
             </div>
 
-            <div className="divide-y divide-slate-100">
-              {itemsDef.map((it, idx) => {
-                const current = items[it.id] || { respuesta: '', observaciones: '' };
-                return (
-                  <div
-                    key={it.id}
-                    className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 p-3 items-center hover:bg-slate-50/60"
-                  >
-                    <div className="lg:col-span-6 flex items-start gap-2.5">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[10px] font-bold text-slate-600 mt-0.5">
-                        {idx + 1}
-                      </span>
-                      <span className="text-xs text-slate-800 leading-snug">{it.aspecto}</span>
-                    </div>
-                    <div className="lg:col-span-3 flex items-center gap-1.5">
-                      {(['SI', 'NO', 'NA'] as const).map((opt) => {
-                        const active = current.respuesta === opt;
-                        const activeCls =
-                          opt === 'SI'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : opt === 'NO'
-                            ? 'bg-red-600 text-white border-red-600'
-                            : 'bg-slate-700 text-white border-slate-700';
+            {isInvernadero ? (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs min-w-[760px]">
+                  <thead>
+                    <tr className="bg-[#008C56] text-white">
+                      <th
+                        rowSpan={3}
+                        className="border border-emerald-700/60 px-3 py-2 text-center text-[11px] font-black uppercase w-36"
+                      >
+                        Componente
+                      </th>
+                      <th
+                        rowSpan={3}
+                        className="border border-emerald-700/60 px-3 py-2 text-center text-[11px] font-black uppercase"
+                      >
+                        Ítem a evaluar
+                      </th>
+                      <th
+                        colSpan={6}
+                        className="border border-emerald-700/60 px-2 py-1.5 text-center text-[11px] font-black uppercase"
+                      >
+                        BLOQUE: {bloqueInvernadero.trim() || '____'}
+                      </th>
+                    </tr>
+                    <tr className="bg-[#008C56] text-white">
+                      {(['poste1', 'poste2', 'poste3'] as const).map((poste, pIdx) => (
+                        <th
+                          key={poste}
+                          colSpan={2}
+                          className="border border-emerald-700/60 px-1 py-1 text-center text-[10px] font-bold uppercase w-24"
+                        >
+                          <div className="flex items-center justify-center gap-1">
+                            <span>Poste {pIdx + 1}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkPosteColumnAll(poste, 'C')}
+                              title={`Marcar todo C en Poste ${pIdx + 1}`}
+                              className="rounded bg-white/20 hover:bg-white/35 px-1 text-[9px] font-black cursor-pointer"
+                            >
+                              C
+                            </button>
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                    <tr className="bg-[#007346] text-white text-[10px] font-bold">
+                      {(['poste1', 'poste2', 'poste3'] as const).map((poste) => (
+                        <React.Fragment key={`${poste}-sub`}>
+                          <th className="border border-emerald-800/60 px-1 py-1 text-center w-12">C</th>
+                          <th className="border border-emerald-800/60 px-1 py-1 text-center w-12">NC</th>
+                        </React.Fragment>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invernaderoGroups.map((grp) =>
+                      grp.items.map((it, rowIdx) => {
+                        const current = items[it.id] || {
+                          respuesta: '',
+                          observaciones: '',
+                          poste1: '',
+                          poste2: '',
+                          poste3: '',
+                        };
                         return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() =>
-                              setItems((prev) => ({
-                                ...prev,
-                                [it.id]: { ...current, respuesta: opt },
+                          <tr key={it.id} className="hover:bg-slate-50/70">
+                            {rowIdx === 0 && (
+                              <td
+                                rowSpan={grp.items.length}
+                                className="border border-slate-200 bg-slate-50 px-2.5 py-2 text-center align-middle text-[11px] font-black text-[#0A2958] uppercase"
+                              >
+                                {grp.grupo}
+                              </td>
+                            )}
+                            <td className="border border-slate-200 px-3 py-2 text-xs text-slate-800 leading-snug">
+                              {it.aspecto}
+                            </td>
+                            {(['poste1', 'poste2', 'poste3'] as const).map((poste) => {
+                              const val = current[poste] || '';
+                              return (
+                                <React.Fragment key={`${it.id}-${poste}`}>
+                                  <td className="border border-slate-200 p-1 text-center align-middle">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePoste(it.id, poste, 'C')}
+                                      className={`w-full rounded-md py-1.5 text-[11px] font-black transition-colors cursor-pointer ${
+                                        val === 'C'
+                                          ? 'bg-emerald-600 text-white shadow-2xs'
+                                          : 'bg-white text-slate-400 hover:bg-emerald-50 hover:text-emerald-700'
+                                      }`}
+                                    >
+                                      {val === 'C' ? 'X' : 'C'}
+                                    </button>
+                                  </td>
+                                  <td className="border border-slate-200 p-1 text-center align-middle">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTogglePoste(it.id, poste, 'NC')}
+                                      className={`w-full rounded-md py-1.5 text-[11px] font-black transition-colors cursor-pointer ${
+                                        val === 'NC'
+                                          ? 'bg-red-600 text-white shadow-2xs'
+                                          : 'bg-white text-slate-400 hover:bg-red-50 hover:text-red-700'
+                                      }`}
+                                    >
+                                      {val === 'NC' ? 'X' : 'NC'}
+                                    </button>
+                                  </td>
+                                </React.Fragment>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {itemsDef.map((it, idx) => {
+                  const prev = idx > 0 ? itemsDef[idx - 1] : null;
+                  const showGrupo = Boolean(it.grupo && it.grupo !== prev?.grupo);
+                  const showSubgrupo = Boolean(
+                    it.subgrupo && (it.subgrupo !== prev?.subgrupo || it.grupo !== prev?.grupo)
+                  );
+                  const current = items[it.id] || { respuesta: '', observaciones: '' };
+
+                  const handleMarkGrupo = (grupoName: string, val: RespuestaTSA) => {
+                    setItems((prevItems) => {
+                      const next = { ...prevItems };
+                      itemsDef
+                        .filter((x) => x.grupo === grupoName)
+                        .forEach((x) => {
+                          next[x.id] = { ...(next[x.id] || { observaciones: '' }), respuesta: val };
+                        });
+                      return next;
+                    });
+                  };
+
+                  return (
+                    <React.Fragment key={it.id}>
+                      {showGrupo && it.grupo && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A2958] px-4 py-2 text-white">
+                          <span className="text-xs font-bold tracking-wide">
+                            {it.grupo}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleMarkGrupo(it.grupo!, 'SI')}
+                              className="rounded bg-emerald-600 hover:bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+                            >
+                              Todo SI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkGrupo(it.grupo!, 'NA')}
+                              className="rounded bg-white/20 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+                            >
+                              Todo N/A
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {showSubgrupo && it.subgrupo && (
+                        <div className="bg-slate-100/90 px-4 py-1.5 border-y border-slate-200/80">
+                          <span className="text-xs font-bold text-[#008C56]">
+                            {it.subgrupo}
+                          </span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 p-3 items-center hover:bg-slate-50/60">
+                        <div className="lg:col-span-6 flex items-start gap-2.5">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[10px] font-bold text-slate-600 mt-0.5 tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <span className="text-xs text-slate-800 leading-snug">{it.aspecto}</span>
+                        </div>
+                        <div className="lg:col-span-3 flex items-center gap-1.5">
+                          {(['SI', 'NO', 'NA'] as const).map((opt) => {
+                            const active = current.respuesta === opt;
+                            const activeCls =
+                              opt === 'SI'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : opt === 'NO'
+                                ? 'bg-red-600 text-white border-red-600'
+                                : 'bg-slate-700 text-white border-slate-700';
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() =>
+                                  setItems((prevItems) => ({
+                                    ...prevItems,
+                                    [it.id]: { ...current, respuesta: opt },
+                                  }))
+                                }
+                                className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? activeCls
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {opt === 'NA' ? 'N/A' : opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="lg:col-span-3">
+                          <input
+                            type="text"
+                            value={current.observaciones}
+                            onChange={(e) =>
+                              setItems((prevItems) => ({
+                                ...prevItems,
+                                [it.id]: { ...current, observaciones: e.target.value },
                               }))
                             }
-                            className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                              active
-                                ? activeCls
-                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            {opt === 'NA' ? 'N/A' : opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="lg:col-span-3">
-                      <input
-                        type="text"
-                        value={current.observaciones}
-                        onChange={(e) =>
-                          setItems((prev) => ({
-                            ...prev,
-                            [it.id]: { ...current, observaciones: e.target.value },
-                          }))
-                        }
-                        placeholder="Observaciones..."
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                            placeholder="Observaciones..."
+                            className={inputCls}
+                          />
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Concepto final */}
@@ -699,6 +748,56 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
                 placeholder="Registra hallazgos, acciones correctivas o restricciones de uso..."
                 className={inputCls}
               />
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-wider text-[#008C56] border-b border-slate-100 pb-2">
+              4. Responsable de la inspección y firma
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
+              <div className="md:col-span-5">
+                <label className={labelCls}>
+                  Responsable de la inspección <span className="text-red-600">*</span>
+                </label>
+                <select
+                  required
+                  value={responsableNombre}
+                  onChange={(e) => setResponsableNombre(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">
+                    {sedeId
+                      ? `Seleccionar responsable (${storageService.resolveEmergencySedeCode(sedeId).replace('MG-', 'Sede ')})...`
+                      : 'Seleccionar responsable de la inspección...'}
+                  </option>
+                  {!hasCurrentResponsableInList && responsableNombre && (
+                    <option value={responsableNombre}>{responsableNombre}</option>
+                  )}
+                  {sedeId
+                    ? responsablesForSede.map((item, idx) => (
+                        <option key={`${item.sedeId}-${item.nombre}-${idx}`} value={item.nombre}>
+                          {item.nombre}
+                        </option>
+                      ))
+                    : Object.entries(groupedResponsables).map(([code, list]) => (
+                        <optgroup key={code} label={code.replace('MG-', 'Sede ')}>
+                          {list.map((item, idx) => (
+                            <option key={`${code}-${item.nombre}-${idx}`} value={item.nombre}>
+                              {item.nombre}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                </select>
+              </div>
+              <div className="md:col-span-7">
+                <SignaturePad
+                  label="Firma del responsable de la inspección"
+                  value={firma}
+                  onChange={setFirma}
+                />
+              </div>
             </div>
           </section>
         </form>
