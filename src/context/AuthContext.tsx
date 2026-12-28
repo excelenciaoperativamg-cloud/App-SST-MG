@@ -10,6 +10,51 @@ import { INITIAL_APP_USERS, AppUser } from '../config/users';
 import { auditService } from '../services/auditService';
 import { googleDriveService } from '../services/googleDriveService';
 import { storageService } from '../services/storageService';
+import {
+  permissionsFirebaseService,
+  RemoteSystemUser,
+} from '../services/permissionsFirebaseService';
+
+function mergeSystemUsers(local: AppUser[], remote: RemoteSystemUser[]): AppUser[] {
+  if (!remote || remote.length === 0) return local;
+
+  const localByEmail = new Map<string, AppUser>();
+  for (const u of local) {
+    localByEmail.set(u.email.trim().toLowerCase(), u);
+  }
+
+  const merged: AppUser[] = [];
+  const seenEmails = new Set<string>();
+
+  for (const r of remote) {
+    const email = r.email.trim().toLowerCase();
+    if (!email || seenEmails.has(email)) continue;
+    seenEmails.add(email);
+    const existing = localByEmail.get(email);
+    const prefix = email.split('@')[0];
+
+    merged.push({
+      id: existing?.id || r.id,
+      email,
+      password: existing?.password || prefix,
+      alternatePasswords: existing?.alternatePasswords,
+      name: r.name || existing?.name || prefix,
+      role: r.role,
+      siteId: r.role === 'admin' ? 'TODAS' : r.siteId || existing?.siteId || 'MG-MG',
+      cargo: r.cargo || existing?.cargo || 'Usuario SST',
+      activo: r.activo !== false,
+    });
+  }
+
+  const bootstrapAdmin = INITIAL_APP_USERS[0];
+  const bootstrapEmail = bootstrapAdmin.email.toLowerCase();
+  if (!merged.some((u) => u.role === 'admin') && !seenEmails.has(bootstrapEmail)) {
+    const localBootstrap = localByEmail.get(bootstrapEmail);
+    merged.unshift(localBootstrap || bootstrapAdmin);
+  }
+
+  return merged;
+}
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -58,10 +103,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     storageService.getFormPermissions()
   );
 
+  const usersRef = React.useRef<AppUser[]>(allAppUsers);
+  useEffect(() => {
+    usersRef.current = allAppUsers;
+  }, [allAppUsers]);
+
+  const applyRemoteUsers = React.useCallback((remote: RemoteSystemUser[]) => {
+    const merged = mergeSystemUsers(usersRef.current, remote);
+    usersRef.current = merged;
+    setAllAppUsers(merged);
+    try {
+      localStorage.setItem('mg_sst_system_users', JSON.stringify(merged));
+    } catch {
+      // Ignore storage quota issues
+    }
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated = merged.find(
+        (u) => u.email.toLowerCase() === prev.email.toLowerCase()
+      );
+      if (!updated) return prev;
+      if (
+        updated.role === prev.role &&
+        updated.siteId === prev.siteId &&
+        updated.cargo === prev.cargo &&
+        updated.name === prev.displayName
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        displayName: updated.name,
+        role: updated.role,
+        siteId: updated.siteId,
+        cargo: updated.cargo,
+      };
+    });
+    return merged;
+  }, []);
+
   // Listen for dynamic updates (e.g. from Google Drive sync or permission edits)
   useEffect(() => {
     const handleUsersUpdated = (e: any) => {
       if (e.detail && Array.isArray(e.detail)) {
+        usersRef.current = e.detail;
         setAllAppUsers(e.detail);
       }
     };
@@ -77,6 +162,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('mg-sst-data-change', handlePermissionsUpdated);
     };
   }, []);
+
+  // Live Firestore sync across desktop and mobile
+  useEffect(() => {
+    const unsubscribe = permissionsFirebaseService.subscribeToRemoteAccess({
+      onPermissions: (partial) => {
+        const updatedMap = storageService.applyRemoteFormPermissions(partial);
+        setFormPermissions(updatedMap);
+      },
+      onUsers: (remoteUsers) => {
+        applyRemoteUsers(remoteUsers);
+      },
+    });
+    return unsubscribe;
+  }, [applyRemoteUsers]);
 
   const [activeSiteId, setActiveSiteId] = useState<string>(() => {
     if (!user) return 'TODAS';
@@ -102,8 +201,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cleanId = identifier.trim().toLowerCase();
     const cleanPass = (password || '').trim();
 
+    let candidateUsers = usersRef.current;
+
+    // Fetch latest remote users & permissions from Firestore before validating login
+    // so newly created users or permission edits on desktop apply immediately on mobile
+    try {
+      const [remoteUsers, remotePerms] = await Promise.all([
+        permissionsFirebaseService.loadRemoteSystemUsers(3500),
+        permissionsFirebaseService.loadRemoteFormPermissions(3500),
+      ]);
+      if (remoteUsers && remoteUsers.length > 0) {
+        candidateUsers = applyRemoteUsers(remoteUsers);
+      }
+      if (remotePerms) {
+        const updatedMap = storageService.applyRemoteFormPermissions(remotePerms);
+        setFormPermissions(updatedMap);
+      }
+    } catch {
+      // Fall back gracefully to local cache when offline
+    }
+
     // Match by email or username (before @ or exact email)
-    const matched = allAppUsers.find((u) => {
+    const matched = candidateUsers.find((u) => {
       const emailLower = u.email.toLowerCase();
       const prefix = emailLower.split('@')[0];
       return emailLower === cleanId || prefix === cleanId;
@@ -291,9 +410,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           )
         : [...allAppUsers, created];
 
+    const savedUser = existingIdx >= 0 ? updated[existingIdx] : created;
+    usersRef.current = updated;
     setAllAppUsers(updated);
     localStorage.setItem('mg_sst_system_users', JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('mg-sst-users-updated', { detail: updated }));
+    void permissionsFirebaseService.syncSystemUsersToRemote(updated);
     auditService.log(
       user?.email || 'admin@mgconsultores.com',
       user?.displayName || 'Administrador',
@@ -302,16 +424,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       created.email,
       `Usuario ${existingIdx >= 0 ? 'actualizado' : 'agregado'}: ${created.name} (${created.email}) · Rol: ${created.role} · Sede: ${created.siteId}`
     );
-    return existingIdx >= 0 ? updated[existingIdx] : created;
+    return savedUser;
   };
 
   const removeAppUser = (userId: string) => {
     const target = allAppUsers.find((u) => u.id === userId);
     if (!target || target.role === 'admin') return;
     const updated = allAppUsers.filter((u) => u.id !== userId);
+    usersRef.current = updated;
     setAllAppUsers(updated);
     localStorage.setItem('mg_sst_system_users', JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('mg-sst-users-updated', { detail: updated }));
+    void permissionsFirebaseService.deleteRemoteSystemUser(target.email);
   };
 
   const canViewModule = (moduleKey: AppModulePermissionKey) =>

@@ -490,5 +490,59 @@ service cloud.firestore {
         );
       allow delete: if isValidId(vehicleId) && isAdmin();
     }
+
+    // ==================== CROSS-DEVICE ACCESS & PERMISSIONS SYNC ====================
+
+    function isValidFormPermission(data, moduleKey) {
+      return data.keys().hasOnly([
+          'moduleKey', 'allowAll', 'allowedSedes', 'cargoKeywords',
+          'allowedCargos', 'allowedPersonas', 'deniedPersonas',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        data.moduleKey is string &&
+        data.moduleKey == moduleKey &&
+        moduleKey.matches('^[a-z0-9_]{2,64}$') &&
+        data.allowAll is bool &&
+        data.allowedSedes is list && data.allowedSedes.size() <= 20 &&
+        data.cargoKeywords is list && data.cargoKeywords.size() <= 100 &&
+        data.allowedCargos is list && data.allowedCargos.size() <= 200 &&
+        data.allowedPersonas is list && data.allowedPersonas.size() <= 200 &&
+        data.deniedPersonas is list && data.deniedPersonas.size() <= 200 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 180));
+    }
+
+    function isValidSystemUser(data, userId) {
+      return data.keys().hasOnly([
+          'id', 'email', 'name', 'role', 'siteId', 'cargo', 'activo', 'updatedAt'
+        ]) &&
+        data.id is string &&
+        data.id == userId &&
+        data.email is string && data.email.size() > 2 && data.email.size() <= 180 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 160 &&
+        data.role in ['admin', 'sst_lead', 'site_lead', 'viewer'] &&
+        data.siteId is string && data.siteId.size() > 0 && data.siteId.size() <= 32 &&
+        (!('cargo' in data) || (data.cargo is string && data.cargo.size() <= 160)) &&
+        data.activo is bool &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    match /app_form_permissions/{moduleKey} {
+      allow get: if isValidId(moduleKey) && (isVerifiedUser() || isAnonymousSession());
+      allow list: if (isVerifiedUser() || isAnonymousSession());
+      allow create, update: if isValidId(moduleKey) &&
+        (isVerifiedUser() || isAnonymousSession()) &&
+        isValidFormPermission(incoming(), moduleKey);
+      allow delete: if isValidId(moduleKey) && isAdmin();
+    }
+
+    match /app_system_users/{userId} {
+      allow get: if isValidId(userId) && (isVerifiedUser() || isAnonymousSession());
+      allow list: if (isVerifiedUser() || isAnonymousSession());
+      allow create, update: if isValidId(userId) &&
+        (isVerifiedUser() || isAnonymousSession()) &&
+        isValidSystemUser(incoming(), userId);
+      allow delete: if isValidId(userId) && (isVerifiedUser() || isAnonymousSession());
+    }
   }
 }

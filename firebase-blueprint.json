@@ -204,6 +204,34 @@
         "updated_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "ownerUid", "tipo", "identificacion", "area", "sede"]
+    },
+    "FormPermission": {
+      "title": "FormPermission",
+      "description": "Configuración de acceso por formulario sincronizada entre dispositivos",
+      "type": "object",
+      "properties": {
+        "moduleKey": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "allowAll": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 180 }
+      },
+      "required": ["moduleKey", "allowAll"]
+    },
+    "SystemUser": {
+      "title": "SystemUser",
+      "description": "Perfil de usuario del sistema sin contraseña para sincronización entre escritorio y móvil",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "sst_lead", "site_lead", "viewer"] },
+        "siteId": { "type": "string", "maxLength": 32 },
+        "cargo": { "type": "string", "maxLength": 160 },
+        "activo": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "email", "name", "role", "siteId", "activo"]
     }
   },
   "firestore": {
@@ -254,6 +282,14 @@
     "/pesv_public_vehicles/{vehicleId}": {
       "schema": "PesvPublicVehicle",
       "description": "Fichas públicas sin PII para consulta rápida de QR vehicular"
+    },
+    "/app_form_permissions/{moduleKey}": {
+      "schema": "FormPermission",
+      "description": "Permisos de acceso por formulario sincronizados entre dispositivos"
+    },
+    "/app_system_users/{userId}": {
+      "schema": "SystemUser",
+      "description": "Lista de usuarios del sistema (sin contraseñas) sincronizada entre dispositivos"
     }
   }
 }

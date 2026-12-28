@@ -26,6 +26,7 @@ import {
 } from '../../types/permissions';
 import { storageService } from '../../services/storageService';
 import { googleDriveService, TARGET_DRIVE_FOLDER } from '../../services/googleDriveService';
+import { permissionsFirebaseService } from '../../services/permissionsFirebaseService';
 
 function appUserToEntry(u: AppUser): AllowedPersonEntry {
   const prefix = getUsernamePrefix(u.email);
@@ -176,20 +177,48 @@ export const PermissionsView: React.FC = () => {
   const handleSyncUsersFromDrive = async () => {
     setIsSyncingUsers(true);
     try {
+      const latestMap = storageService.getFormPermissions();
       if (googleDriveService.isAppsScriptConfigured()) {
         const res = await googleDriveService.syncFromAppsScript(undefined, { force: true });
+        const latestRaw = localStorage.getItem('mg_sst_system_users');
+        const latestUsers: AppUser[] = latestRaw ? JSON.parse(latestRaw) : allAppUsers;
+        const [usersOk, permsOk] = await Promise.all([
+          permissionsFirebaseService.syncSystemUsersToRemote(latestUsers),
+          permissionsFirebaseService.saveRemoteFormPermissionsBulk(latestMap),
+        ]);
         if (res.success) {
-          const latestRaw = localStorage.getItem('mg_sst_system_users');
-          const count = latestRaw ? JSON.parse(latestRaw).length : allAppUsers.length;
-          flashNotice(`Usuarios actualizados desde Google Drive (${count} en el sistema).`, 'ok');
+          flashNotice(
+            usersOk && permsOk
+              ? `Usuarios (${latestUsers.length}) y permisos actualizados y sincronizados en la nube.`
+              : `Usuarios actualizados desde Google Drive (${latestUsers.length} en el sistema).`,
+            'ok'
+          );
+        } else if (usersOk || permsOk) {
+          flashNotice(
+            'Cambios locales publicados en la nube para móvil. Verifica también la conexión con Drive.',
+            'warn'
+          );
         } else {
           flashNotice(res.message || 'No se pudo actualizar usuarios desde Drive.', 'warn');
         }
       } else {
         const res = await googleDriveService.syncUsersFromDrive(TARGET_DRIVE_FOLDER.id);
+        const latestRaw = localStorage.getItem('mg_sst_system_users');
+        const latestUsers: AppUser[] = latestRaw ? JSON.parse(latestRaw) : allAppUsers;
+        const [usersOk, permsOk] = await Promise.all([
+          permissionsFirebaseService.syncSystemUsersToRemote(latestUsers),
+          permissionsFirebaseService.saveRemoteFormPermissionsBulk(latestMap),
+        ]);
         if (res.success) {
           flashNotice(
-            `Usuarios actualizados desde "${res.fileName || 'App_SST MG'}" (${res.usersFound}).`,
+            usersOk && permsOk
+              ? `Usuarios actualizados desde "${res.fileName || 'App_SST MG'}" (${res.usersFound}) y sincronizados en la nube.`
+              : `Usuarios actualizados desde "${res.fileName || 'App_SST MG'}" (${res.usersFound}).`,
+            'ok'
+          );
+        } else if (usersOk && permsOk) {
+          flashNotice(
+            `Usuarios (${latestUsers.length}) y permisos sincronizados en la nube para móvil.`,
             'ok'
           );
         } else {
@@ -213,7 +242,13 @@ export const PermissionsView: React.FC = () => {
     try {
       const res = await googleDriveService.syncUsersFromExcelFile(file);
       if (res.success) {
-        flashNotice(`Se importaron ${res.usersFound} usuarios desde "${file.name}".`, 'ok');
+        void permissionsFirebaseService.saveRemoteFormPermissionsBulk(
+          storageService.getFormPermissions()
+        );
+        flashNotice(
+          `Se importaron ${res.usersFound} usuarios desde "${file.name}" y se sincronizaron en la nube.`,
+          'ok'
+        );
       } else {
         flashNotice(res.message, 'warn');
       }

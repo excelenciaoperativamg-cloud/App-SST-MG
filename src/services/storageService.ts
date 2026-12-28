@@ -52,6 +52,7 @@ import {
   createDefaultFormPermissionsMap,
   samePersonEntry,
 } from '../types/permissions';
+import { permissionsFirebaseService } from './permissionsFirebaseService';
 import {
   INITIAL_SEDES,
   INITIAL_SUPERVISORES,
@@ -3274,6 +3275,36 @@ export const storageService = {
     }
   },
 
+  applyRemoteFormPermissions(remotePartial: Partial<FormPermissionsMap>): FormPermissionsMap {
+    const current = this.getFormPermissions();
+    const merged: FormPermissionsMap = { ...current };
+    let changed = false;
+
+    for (const mod of APP_PERMISSION_MODULES) {
+      const remote = remotePartial?.[mod.key];
+      if (!remote) continue;
+      merged[mod.key] = {
+        moduleKey: mod.key,
+        allowAll: Boolean(remote.allowAll),
+        allowedSedes: Array.isArray(remote.allowedSedes) ? remote.allowedSedes : [],
+        cargoKeywords: Array.isArray(remote.cargoKeywords) ? remote.cargoKeywords : [],
+        allowedCargos: Array.isArray(remote.allowedCargos) ? remote.allowedCargos : [],
+        allowedPersonas: Array.isArray(remote.allowedPersonas) ? remote.allowedPersonas : [],
+        deniedPersonas: Array.isArray(remote.deniedPersonas) ? remote.deniedPersonas : [],
+        updatedAt: remote.updatedAt,
+        updatedBy: remote.updatedBy,
+      };
+      changed = true;
+    }
+
+    if (changed) {
+      this.safeSetItem(KEYS.FORM_PERMISSIONS, JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent('mg-sst-permissions-updated'));
+      this.notify();
+    }
+    return merged;
+  },
+
   saveFormPermission(
     config: FormPermissionConfig,
     auditUser: { email: string; name: string }
@@ -3287,6 +3318,7 @@ export const storageService = {
     };
     map[config.moduleKey] = updated;
     this.safeSetItem(KEYS.FORM_PERMISSIONS, JSON.stringify(map));
+    void permissionsFirebaseService.saveRemoteFormPermission(updated);
     const modMeta = APP_PERMISSION_MODULES.find((m) => m.key === config.moduleKey);
     auditService.log(
       auditUser.email,
@@ -3338,6 +3370,7 @@ export const storageService = {
     }
 
     this.safeSetItem(KEYS.FORM_PERMISSIONS, JSON.stringify(map));
+    void permissionsFirebaseService.saveRemoteFormPermissionsBulk(map);
     auditService.log(
       auditUser.email,
       auditUser.name,

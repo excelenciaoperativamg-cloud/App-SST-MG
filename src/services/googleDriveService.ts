@@ -24,6 +24,7 @@ import { formatSedeShort } from '../config/constants';
 import { auditService } from './auditService';
 import { storageService } from './storageService';
 import { pesvDriveService } from './pesvDriveService';
+import { permissionsFirebaseService } from './permissionsFirebaseService';
 
 const APPS_SCRIPT_STORAGE_KEY = 'mg_sst_apps_script_url';
 const EMERGENCY_APPS_SCRIPT_STORAGE_KEY = 'mg_sst_emergency_apps_script_url';
@@ -752,6 +753,9 @@ export const googleDriveService = {
 
     // Dispatch global event so AuthContext and other components refresh instantly
     window.dispatchEvent(new CustomEvent('mg-sst-users-updated', { detail: finalUsers }));
+
+    // Publish passwordless user profiles to Firestore so mobile receives updates
+    void permissionsFirebaseService.syncSystemUsersToRemote(finalUsers);
   },
 
   /**
