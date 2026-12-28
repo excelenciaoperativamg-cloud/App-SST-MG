@@ -245,9 +245,14 @@ async function sanitizeSystemUser(user: AppUser): Promise<RemoteSystemUser | nul
     updatedAt: new Date().toISOString(),
   };
 
-  const pwdHash = await hashUserPassword(email, user.password);
-  if (pwdHash && HASH_HEX_RE.test(pwdHash)) {
-    payload.passwordHash = pwdHash;
+  const cleanPlainPassword = String(user.password || '').trim();
+  if (cleanPlainPassword) {
+    const pwdHash = await hashUserPassword(email, cleanPlainPassword);
+    if (pwdHash && HASH_HEX_RE.test(pwdHash)) {
+      payload.passwordHash = pwdHash;
+    }
+  } else if (user.passwordHash && HASH_HEX_RE.test(user.passwordHash.toLowerCase())) {
+    payload.passwordHash = user.passwordHash.toLowerCase();
   }
 
   return payload;

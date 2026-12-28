@@ -624,9 +624,11 @@ export const googleDriveService = {
     const passIdx = headers.findIndex(
       (h) =>
         h.includes('contrasena') ||
+        h.includes('contrase') ||
         h.includes('clave') ||
         h.includes('password') ||
-        h.includes('pass')
+        h.includes('pass') ||
+        h === 'pin'
     );
     const nameIdx = headers.findIndex(
       (h) => h.includes('nombre') || h.includes('name') || h.includes('responsable')
@@ -726,7 +728,9 @@ export const googleDriveService = {
       result.push({
         id,
         email,
-        password: rawPass || emailPrefix, // Default password matches username
+        password: rawPass || emailPrefix, // Exact password from Drive sheet (fallback to username if empty)
+        hasCustomPassword: Boolean(rawPass),
+        alternatePasswords: [],
         name: rawName || `Usuario ${emailPrefix.toUpperCase()}`,
         role,
         siteId,

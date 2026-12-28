@@ -5,6 +5,7 @@ export interface AppUser {
   email: string;
   password: string;
   passwordHash?: string;
+  hasCustomPassword?: boolean;
   alternatePasswords?: string[];
   name: string;
   role: Role;

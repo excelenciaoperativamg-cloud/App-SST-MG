@@ -34,12 +34,19 @@ function mergeSystemUsers(local: AppUser[], remote: RemoteSystemUser[]): AppUser
     const existing = localByEmail.get(email);
     const prefix = email.split('@')[0];
 
+    const hasRemoteHash = Boolean(r.passwordHash);
+    const hashChanged = Boolean(
+      hasRemoteHash && (!existing?.passwordHash || existing.passwordHash !== r.passwordHash)
+    );
+    const keepLocalPlaintext = !hasRemoteHash || (!hashChanged && Boolean(existing?.password));
+
     merged.push({
       id: existing?.id || r.id,
       email,
-      password: existing?.password || prefix,
+      password: keepLocalPlaintext ? (existing?.password || '') : '',
       passwordHash: r.passwordHash || existing?.passwordHash,
-      alternatePasswords: existing?.alternatePasswords,
+      hasCustomPassword: hasRemoteHash ? true : existing?.hasCustomPassword,
+      alternatePasswords: hasRemoteHash ? [] : existing?.alternatePasswords,
       name: r.name || existing?.name || prefix,
       role: r.role,
       siteId: r.role === 'admin' ? 'TODAS' : r.siteId || existing?.siteId || 'MG-MG',
@@ -72,14 +79,21 @@ function mergeSheetUsersWithCurrent(current: AppUser[], sheetUsers: AppUser[]): 
     const existingIdx = merged.findIndex((u) => u.email.trim().toLowerCase() === email);
     if (existingIdx >= 0) {
       const existing = currentByEmail.get(email)!;
-      // Preserve admin-configured role/site/cargo from Firestore/local, but take real password from sheet
+      // Preserve admin-configured role/site/cargo from Firestore/local,
+      // but always take the authoritative password from Drive and drop legacy fallbacks
       merged[existingIdx] = {
         ...existing,
-        password: s.password || existing.password,
+        password: s.password,
+        passwordHash: undefined,
+        hasCustomPassword: s.hasCustomPassword ?? true,
+        alternatePasswords: [],
         activo: existing.activo !== undefined ? existing.activo : s.activo,
       };
     } else {
-      merged.push(s);
+      merged.push({
+        ...s,
+        alternatePasswords: [],
+      });
     }
   }
   return merged;
@@ -239,8 +253,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return emailLower === cleanId || prefix === cleanId;
       });
 
-    const checkPasswordMatch = async (target: AppUser): Promise<boolean> => {
-      if (!cleanPass) return true;
+    const checkPasswordMatch = async (
+      target: AppUser,
+      isFreshFromDrive: boolean
+    ): Promise<boolean> => {
+      if (!cleanPass) return false;
+
+      // 1. Fresh password read directly from Google Drive Usuarios sheet is strictly authoritative
+      if (isFreshFromDrive && target.password) {
+        return cleanPass === target.password;
+      }
+
+      // 2. If a real password hash was synced from Drive/Firestore, enforce it strictly (no legacy fallback backdoors)
+      if (target.passwordHash) {
+        const candidateHash = await hashUserPassword(target.email, cleanPass);
+        return Boolean(candidateHash && candidateHash === target.passwordHash);
+      }
+
+      // 3. If a Drive custom password is stored locally without hash, enforce it strictly
+      if (target.hasCustomPassword && target.password) {
+        return cleanPass === target.password;
+      }
+
+      // 4. Legacy fallback ONLY for offline bootstrap accounts that have never synced a real Drive password
       const prefix = target.email.toLowerCase().split('@')[0];
       const firstPart = prefix.split('.')[0];
       const allowedList = [
@@ -258,20 +293,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .filter(Boolean)
         .map((p) => p.toLowerCase());
 
-      if (
-        allowedList.includes(cleanPass.toLowerCase()) ||
-        cleanPass === target.password
-      ) {
-        return true;
-      }
-
-      if (target.passwordHash) {
-        const candidateHash = await hashUserPassword(target.email, cleanPass);
-        if (candidateHash && candidateHash === target.passwordHash) {
-          return true;
-        }
-      }
-      return false;
+      return allowedList.includes(cleanPass.toLowerCase()) || cleanPass === target.password;
     };
 
     // 1. Fetch latest remote users & permissions from Firestore
@@ -293,16 +315,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Fall back gracefully to Apps Script / local cache
     }
 
-    let matched = findMatchingUser(candidateUsers);
-    let isPasswordValid = matched ? await checkPasswordMatch(matched) : false;
-
-    // 2. On Vercel / Incognito, also check Google Apps Script Usuarios sheet directly
-    //    if user wasn't found in Firestore OR their sheet password differs from fallback
-    if ((!matched || !isPasswordValid) && googleDriveService.isAppsScriptConfigured()) {
+    // 2. Always check Google Drive Usuarios sheet when Apps Script is configured
+    //    so any password change in Drive (including admin) takes effect immediately
+    const freshDriveEmails = new Set<string>();
+    if (googleDriveService.isAppsScriptConfigured()) {
       try {
-        const sheetRes = await googleDriveService.fetchUsersFromAppsScript(12000);
+        const sheetRes = await googleDriveService.fetchUsersFromAppsScript(10000);
         if (sheetRes.success && sheetRes.users.length > 0) {
           remoteFetched = true;
+          sheetRes.users.forEach((su) => {
+            if (su.hasCustomPassword && su.email) {
+              freshDriveEmails.add(su.email.trim().toLowerCase());
+            }
+          });
           const mergedWithSheet = mergeSheetUsersWithCurrent(candidateUsers, sheetRes.users);
           candidateUsers = mergedWithSheet;
           usersRef.current = mergedWithSheet;
@@ -312,13 +337,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           } catch {
             // ignore storage errors
           }
-          matched = findMatchingUser(candidateUsers);
-          isPasswordValid = matched ? await checkPasswordMatch(matched) : false;
+          // Publish updated password hashes to Firestore so mobile/other browsers drop old passwords too
+          void permissionsFirebaseService.syncSystemUsersToRemote(mergedWithSheet);
         }
       } catch {
-        // Ignore network errors and show clear message below
+        // Offline / timeout — fall back to Firestore hash or local cache below
       }
     }
+
+    const matched = findMatchingUser(candidateUsers);
+    const isFreshDriveUser = Boolean(
+      matched && freshDriveEmails.has(matched.email.trim().toLowerCase())
+    );
+    const isPasswordValid = matched ? await checkPasswordMatch(matched, isFreshDriveUser) : false;
 
     if (!matched) {
       return {
