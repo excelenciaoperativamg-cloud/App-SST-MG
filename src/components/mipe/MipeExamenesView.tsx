@@ -108,6 +108,7 @@ export const MipeExamenesView: React.FC = () => {
     mipeDriveService.getSpreadsheetId()
   );
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedEnv, setCopiedEnv] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
@@ -144,11 +145,31 @@ export const MipeExamenesView: React.FC = () => {
 
       if (mipeDriveService.isConfigured()) {
         setIsSyncing(true);
-        const res = await mipeDriveService.tryAutoSyncFromDrive();
+        const shouldForce =
+          !cached ||
+          cached.source === 'attached' ||
+          cached.sheets.length <= 1;
+        const res = await mipeDriveService.tryAutoSyncFromDrive({
+          force: shouldForce,
+        });
         if (!cancelled) {
           setIsSyncing(false);
           if (res.dataset) {
             setDataset(res.dataset);
+            if (
+              res.dataset.skippedSheets &&
+              res.dataset.skippedSheets.length > 0
+            ) {
+              setStatusBanner({
+                type: 'info',
+                message: res.message,
+              });
+            }
+          } else if (!res.success) {
+            setStatusBanner({
+              type: 'error',
+              message: res.message,
+            });
           }
         }
       }
@@ -366,6 +387,21 @@ export const MipeExamenesView: React.FC = () => {
     }
   };
 
+  const vercelEnvText = mipeDriveService.getVercelEnvSnippet(
+    scriptUrlInput,
+    sheetIdInput
+  );
+
+  const handleCopyVercelEnv = async () => {
+    try {
+      await navigator.clipboard.writeText(vercelEnvText);
+      setCopiedEnv(true);
+      setTimeout(() => setCopiedEnv(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const isDriveConnected = mipeDriveService.isConfigured();
   const activeTabMeta = MIPE_TABS.find((t) => t.key === activeTab)!;
 
@@ -482,7 +518,7 @@ export const MipeExamenesView: React.FC = () => {
         {/* Status feedback */}
         {statusBanner && (
           <div
-            className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+            className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
               statusBanner.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : statusBanner.type === 'error'
@@ -490,9 +526,9 @@ export const MipeExamenesView: React.FC = () => {
                 : 'bg-sky-50 border-sky-200 text-sky-800'
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span className="truncate">{statusBanner.message}</span>
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span className="break-words">{statusBanner.message}</span>
             </div>
             <button
               type="button"
@@ -503,6 +539,27 @@ export const MipeExamenesView: React.FC = () => {
             </button>
           </div>
         )}
+
+        {/* Detected & skipped sheets diagnostics */}
+        {dataset &&
+          dataset.source === 'drive' &&
+          (dataset.detectedSheetNames?.length ||
+            dataset.skippedSheets?.length) ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+            <span className="font-bold text-[#0A2958]">Hojas en Drive:</span>
+            <span>
+              {(dataset.detectedSheetNames || []).join(', ') || 'Ninguna'}
+            </span>
+            {dataset.skippedSheets && dataset.skippedSheets.length > 0 && (
+              <span className="text-amber-700 font-semibold">
+                · Omitidas:{' '}
+                {dataset.skippedSheets
+                  .map((s) => `${s.sheetName} (${s.reason})`)
+                  .join('; ')}
+              </span>
+            )}
+          </div>
+        ) : null}
 
         {/* Collapsible Drive Config Drawer (Admin Only) */}
         {isAdmin && isConfigOpen && (
@@ -579,6 +636,40 @@ export const MipeExamenesView: React.FC = () => {
                   <span>Guardar y sincronizar</span>
                 </button>
               </div>
+            </div>
+
+            {/* Vercel Environment Variables Box */}
+            <div className="bg-slate-900 text-slate-100 rounded-xl p-4 border border-slate-700 space-y-2 mt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-bold text-emerald-300 text-xs">
+                    Variables para Vercel (para sincronizar todas las hojas en producción)
+                  </h4>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    En Vercel (Settings ➔ Environment Variables) agrega estas variables y vuelve a desplegar (Redeploy):
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyVercelEnv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                >
+                  {copiedEnv ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {copiedEnv ? 'Variables Copiadas' : 'Copiar Variables'}
+                  </span>
+                </button>
+              </div>
+              <pre className="rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-emerald-200 overflow-x-auto leading-relaxed">
+                {vercelEnvText}
+              </pre>
+              <p className="text-[11px] text-slate-400">
+                Si ya usas <code>VITE_APPS_SCRIPT_URL</code> en Vercel, actualiza ese Apps Script con la función <code>getMipe</code> y publica una <strong>Nueva versión</strong> (Acceso: <em>Cualquier usuario</em>); luego agrega <code>VITE_MIPE_SPREADSHEET_ID</code> (o usa el script dedicado MIPE con <code>VITE_MIPE_APPS_SCRIPT_URL</code>) y haz <strong>Redeploy</strong>.
+              </p>
             </div>
           </div>
         )}
@@ -723,9 +814,24 @@ export const MipeExamenesView: React.FC = () => {
             <h3 className="text-sm font-black text-[#0A2958]">
               No hay datos cargados para la hoja &quot;{activeTabMeta.label}&quot;
             </h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Sincroniza el archivo <strong>MIPE</strong> desde Google Drive para cargar automáticamente la hoja{' '}
-              <strong>{activeTabMeta.label}</strong>, o impórtala manualmente en formato Excel (.xlsx) o CSV.
+            <p className="text-xs text-slate-500 max-w-lg mx-auto">
+              {dataset?.source === 'attached' ? (
+                <>
+                  El archivo inicial de vista previa solo incluye la hoja{' '}
+                  <strong>Asperjadores</strong>. Para cargar automáticamente{' '}
+                  <strong>{activeTabMeta.label}</strong> desde Google Drive en Vercel,
+                  sincroniza tu libro <strong>MIPE</strong> (actualizando el Apps Script
+                  con una nueva versión y agregando{' '}
+                  <code>VITE_MIPE_APPS_SCRIPT_URL</code> /{' '}
+                  <code>VITE_MIPE_SPREADSHEET_ID</code>) o importa el archivo Excel (.xlsx).
+                </>
+              ) : (
+                <>
+                  Sincroniza el archivo <strong>MIPE</strong> desde Google Drive para
+                  cargar automáticamente la hoja <strong>{activeTabMeta.label}</strong>,
+                  o impórtala manualmente en formato Excel (.xlsx) o CSV.
+                </>
+              )}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <button
@@ -739,6 +845,16 @@ export const MipeExamenesView: React.FC = () => {
                 />
                 <span>Sincronizar Drive</span>
               </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsConfigOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#0A2958] bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-[#0A2958] cursor-pointer"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  <span>Configurar Drive / Vercel</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}

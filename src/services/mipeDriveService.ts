@@ -3,6 +3,7 @@ import {
   MipeDataset,
   MipeExamenRecord,
   MipeSheetMeta,
+  MipeSkippedSheet,
   MipeTabKey,
   parseMipeSheetRows,
   resolveMipeTabFromSheetName,
@@ -16,6 +17,7 @@ const MIPE_AUTO_SYNC_TTL_MS = 120_000;
 
 export const ATTACHED_MIPE_SAMPLE_URL = '/assets/aistudio/MIPE_86427042';
 
+let memoryMipeDataset: MipeDataset | null = null;
 let inFlightMipeSync: Promise<{
   success: boolean;
   message: string;
@@ -44,22 +46,54 @@ function buildDatasetFromSheets(
     spreadsheetName: string;
     spreadsheetId?: string;
     fallbackTab?: MipeTabKey;
+    allSpreadsheetSheetNames?: string[];
   }
 ): MipeDataset {
   const allRecords: MipeExamenRecord[] = [];
   const sheetsMeta: MipeSheetMeta[] = [];
+  const skippedSheets: MipeSkippedSheet[] = [];
+  const seenNames = new Set<string>();
 
   for (const sh of rawSheets) {
+    seenNames.add(sh.sheetName);
     const tab = resolveMipeTabFromSheetName(sh.sheetName, meta.fallbackTab);
-    if (!tab) continue;
-    const { records, meta: sheetMeta } = parseMipeSheetRows(
+    if (!tab) {
+      skippedSheets.push({
+        sheetName: sh.sheetName,
+        reason: 'Nombre de hoja no reconocido',
+      });
+      continue;
+    }
+    const { records, meta: sheetMeta, reason } = parseMipeSheetRows(
       sh.rows,
       sh.sheetName,
       tab
     );
-    if (records.length === 0) continue;
+    if (records.length === 0) {
+      skippedSheets.push({
+        sheetName: sh.sheetName,
+        reason: reason || 'Sin filas de datos válidas',
+      });
+      continue;
+    }
     allRecords.push(...records);
     sheetsMeta.push(sheetMeta);
+  }
+
+  const allNames =
+    Array.isArray(meta.allSpreadsheetSheetNames) &&
+    meta.allSpreadsheetSheetNames.length > 0
+      ? meta.allSpreadsheetSheetNames
+      : rawSheets.map((s) => s.sheetName);
+
+  // Report sheets that existed in the spreadsheet but were skipped by Apps Script (e.g. empty sheet)
+  for (const sheetName of allNames) {
+    if (!seenNames.has(sheetName)) {
+      skippedSheets.push({
+        sheetName,
+        reason: 'Hoja vacía o sin filas suficientes en Drive',
+      });
+    }
   }
 
   return {
@@ -69,6 +103,8 @@ function buildDatasetFromSheets(
     syncedAt: new Date().toISOString(),
     sheets: sheetsMeta,
     records: allRecords,
+    detectedSheetNames: allNames,
+    skippedSheets: skippedSheets.length > 0 ? skippedSheets : undefined,
   };
 }
 
@@ -89,6 +125,22 @@ export const mipeDriveService = {
 
   getEffectiveAppsScriptUrl(): string {
     return this.getDedicatedAppsScriptUrl() || this.getMainAppsScriptUrl();
+  },
+
+  getVercelEnvSnippet(customUrl?: string, customSpreadsheetId?: string): string {
+    const url = (
+      customUrl ??
+      this.getDedicatedAppsScriptUrl() ??
+      ''
+    ).trim();
+    const id = extractMipeSpreadsheetId(
+      customSpreadsheetId ?? this.getSpreadsheetId()
+    );
+    const lines: string[] = [
+      `VITE_MIPE_APPS_SCRIPT_URL=${url || 'https://script.google.com/macros/s/TU_SCRIPT_MIPE/exec'}`,
+      `VITE_MIPE_SPREADSHEET_ID=${id || 'ID_DEL_ARCHIVO_MIPE_EN_GOOGLE_SHEETS'}`,
+    ];
+    return lines.join('\n');
   },
 
   setAppsScriptUrl(url: string): void {
@@ -125,11 +177,13 @@ export const mipeDriveService = {
   },
 
   getDataset(): MipeDataset | null {
+    if (memoryMipeDataset) return memoryMipeDataset;
     try {
       const raw = localStorage.getItem(MIPE_DATA_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as MipeDataset;
       if (!parsed || !Array.isArray(parsed.records)) return null;
+      memoryMipeDataset = parsed;
       return parsed;
     } catch {
       return null;
@@ -137,15 +191,17 @@ export const mipeDriveService = {
   },
 
   saveDataset(dataset: MipeDataset): void {
+    memoryMipeDataset = dataset;
     try {
       localStorage.setItem(MIPE_DATA_KEY, JSON.stringify(dataset));
     } catch {
-      // Ignore quota errors while still updating listeners
+      // Keep in-memory copy alive when a 4-sheet workbook exceeds localStorage quota
     }
     window.dispatchEvent(new CustomEvent('mg-sst-mipe-updated'));
   },
 
   clearDataset(): void {
+    memoryMipeDataset = null;
     localStorage.removeItem(MIPE_DATA_KEY);
     window.dispatchEvent(new CustomEvent('mg-sst-mipe-updated'));
   },
@@ -186,7 +242,23 @@ export const mipeDriveService = {
       }).finally(() => clearTimeout(timeoutId));
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
+
+      const rawText = await res.text();
+      let json: any;
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        return {
+          success: false,
+          message:
+            'Google Apps Script devolvió HTML en lugar de JSON. Verifica que la implementación tenga acceso "Cualquier usuario" y ejecuta una nueva versión del despliegue.',
+        };
+      }
+
+      if (!json || typeof json !== 'object') {
+        throw new Error('Respuesta inválida del servidor de Google Apps Script.');
+      }
+
       if (!json.success) {
         throw new Error(
           json.message || 'No se pudo leer el archivo "MIPE" en Google Drive.'
@@ -197,7 +269,7 @@ export const mipeDriveService = {
         return {
           success: false,
           message:
-            'El Apps Script conectado aún no incluye la lectura del archivo "MIPE". Actualiza el script con la plantilla de MIPE o pega su URL dedicada.',
+            'El Apps Script conectado aún no incluye la lectura del archivo "MIPE" (action=getMipe). Copia el código actualizado en Apps Script, publica una Nueva versión o configura VITE_MIPE_APPS_SCRIPT_URL en Vercel.',
         };
       }
 
@@ -205,6 +277,9 @@ export const mipeDriveService = {
         source: 'drive',
         spreadsheetId: json.spreadsheetId || targetId,
         spreadsheetName: json.spreadsheetName || 'MIPE',
+        allSpreadsheetSheetNames: Array.isArray(json.sheetNames)
+          ? json.sheetNames
+          : undefined,
       });
 
       if (json.spreadsheetId) {
@@ -216,12 +291,25 @@ export const mipeDriveService = {
       this.saveDataset(dataset);
       lastMipeSyncSuccessAt = Date.now();
 
+      const loadedSummary = dataset.sheets
+        .map((s) => `${s.sheetName} (${s.recordCount})`)
+        .join(', ');
+      const skippedSummary =
+        dataset.skippedSheets && dataset.skippedSheets.length > 0
+          ? ` | Omitidas: ${dataset.skippedSheets
+              .map((s) => `${s.sheetName}`)
+              .join(', ')}`
+          : '';
+
       return {
         success: true,
         dataset,
-        message: `Sincronizado "${dataset.spreadsheetName}" (${dataset.sheets.length} ${
-          dataset.sheets.length === 1 ? 'hoja' : 'hojas'
-        }, ${dataset.records.length} registros).`,
+        message:
+          dataset.records.length > 0
+            ? `Sincronizado "${dataset.spreadsheetName}" — ${loadedSummary}${skippedSummary}.`
+            : `Se leyó "${dataset.spreadsheetName}", pero no se encontraron registros válidos. Hojas detectadas: ${
+                (dataset.detectedSheetNames || []).join(', ') || 'ninguna'
+              }.`,
       };
     } catch (err: any) {
       return {
@@ -329,12 +417,17 @@ export const mipeDriveService = {
       }
 
       this.saveDataset(finalDataset);
+      const loadedList = incoming.sheets
+        .map((s) => `${s.sheetName} (${s.recordCount})`)
+        .join(', ');
+      const skippedList =
+        incoming.skippedSheets && incoming.skippedSheets.length > 0
+          ? ` | Omitidas: ${incoming.skippedSheets.map((s) => s.sheetName).join(', ')}`
+          : '';
       return {
         success: true,
         dataset: finalDataset,
-        message: `Archivo "${file.name}" cargado (${incoming.sheets.length} ${
-          incoming.sheets.length === 1 ? 'hoja' : 'hojas'
-        }, ${incoming.records.length} registros).`,
+        message: `Archivo "${file.name}" cargado — ${loadedList}${skippedList}.`,
       };
     } catch (err: any) {
       return {

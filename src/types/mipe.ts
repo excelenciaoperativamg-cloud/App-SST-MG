@@ -60,6 +60,11 @@ export interface MipeSheetMeta {
   extraHeaders: string[];
 }
 
+export interface MipeSkippedSheet {
+  sheetName: string;
+  reason: string;
+}
+
 export interface MipeDataset {
   source: 'drive' | 'upload' | 'attached';
   spreadsheetId?: string;
@@ -67,6 +72,8 @@ export interface MipeDataset {
   syncedAt: string;
   sheets: MipeSheetMeta[];
   records: MipeExamenRecord[];
+  detectedSheetNames?: string[];
+  skippedSheets?: MipeSkippedSheet[];
 }
 
 export function normalizeMipeText(val: unknown): string {
@@ -84,10 +91,28 @@ export function resolveMipeTabFromSheetName(
 ): MipeTabKey | null {
   const n = normalizeMipeText(sheetName);
   if (!n) return fallback || null;
-  if (n.includes('asperj') || n.includes('fumig')) return 'asperjadores';
-  if (n.includes('bomber')) return 'bomberos';
-  if (n.includes('supervis') || n.includes('supervid')) return 'supervisores';
-  if (n.includes('jefe')) return 'jefes';
+  if (n.includes('asperj') || n.includes('fumig') || n.includes('aplicad')) {
+    return 'asperjadores';
+  }
+  if (n.includes('bomber') || n.includes('preparador') || n.includes('mezclad')) {
+    return 'bomberos';
+  }
+  if (
+    n.includes('supervis') ||
+    n.includes('supervid') ||
+    n.includes('coordinador')
+  ) {
+    return 'supervisores';
+  }
+  if (
+    n.includes('jefe') ||
+    n.includes('lider') ||
+    n.includes('gerent') ||
+    n.includes('director') ||
+    n.includes('ingenier')
+  ) {
+    return 'jefes';
+  }
   return fallback || null;
 }
 
@@ -139,28 +164,71 @@ interface ParsedColumnPlan {
   extraCols: Array<{ idx: number; label: string }>;
 }
 
-function detectHeaderAndColumns(rows: unknown[][]): ParsedColumnPlan | null {
-  const maxScan = Math.min(rows.length, 10);
+function detectHeaderAndColumns(
+  rows: unknown[][],
+  allowFallback = false
+): ParsedColumnPlan | null {
+  const maxScan = Math.min(rows.length, 25);
   let headerRowIdx = -1;
 
   for (let r = 0; r < maxScan; r++) {
     const row = Array.isArray(rows[r]) ? rows[r] : [];
     const normCells = row.map(normalizeMipeText);
-    const hasNombre = normCells.some((c) => c.includes('nombre'));
-    const hasDocOrCargoOrTurno = normCells.some(
+    const hasNombre = normCells.some(
+      (c) =>
+        c.includes('nombre') ||
+        c.includes('trabajador') ||
+        c.includes('colaborador') ||
+        c.includes('empleado') ||
+        c.includes('funcionario') ||
+        c.includes('operario') ||
+        c.includes('apellido') ||
+        c === 'persona' ||
+        c === 'personal'
+    );
+    const hasOtherKey = normCells.some(
       (c) =>
         c.includes('cargo') ||
         c.includes('turno') ||
         c.includes('documento') ||
         c.includes('cedula') ||
+        c.includes('identificacion') ||
         c.includes('id rh') ||
+        c.includes('idrh') ||
         c.includes('ex ingreso') ||
-        c.includes('ex periodico')
+        c.includes('ex periodico') ||
+        c.includes('periodico') ||
+        c.includes('ingreso') ||
+        c.includes('retiro') ||
+        c.includes('sena') ||
+        c.includes('edad') ||
+        c.includes('fecha') ||
+        c.includes('puesto') ||
+        c.includes('rol')
     );
-    if (hasNombre && hasDocOrCargoOrTurno) {
+    if (hasNombre && hasOtherKey) {
       headerRowIdx = r;
       break;
     }
+  }
+
+  // Fallback for known MIPE sheet tabs with non-standard headers
+  if (headerRowIdx === -1 && allowFallback) {
+    let bestRow = -1;
+    let bestCount = 0;
+    for (let r = 0; r < maxScan; r++) {
+      const row = Array.isArray(rows[r]) ? rows[r] : [];
+      const nonEmptyTextCells = row.filter((cell) => {
+        const s = String(cell ?? '').trim();
+        return s.length > 0 && !/^\d+([.,]\d+)?$/.test(s);
+      }).length;
+      if (nonEmptyTextCells >= 3 && nonEmptyTextCells > bestCount) {
+        bestCount = nonEmptyTextCells;
+        bestRow = r;
+        if (nonEmptyTextCells >= 5) break;
+      }
+    }
+    headerRowIdx = bestRow;
   }
 
   if (headerRowIdx === -1) return null;
@@ -191,7 +259,10 @@ function detectHeaderAndColumns(rows: unknown[][]): ParsedColumnPlan | null {
   };
 
   const usedIndices = new Set<number>();
-  const assign = (field: keyof Omit<ParsedColumnPlan, 'headerRowIdx' | 'headers' | 'extraCols'>, idx: number) => {
+  const assign = (
+    field: keyof Omit<ParsedColumnPlan, 'headerRowIdx' | 'headers' | 'extraCols'>,
+    idx: number
+  ) => {
     if (plan[field] === -1 && idx !== -1) {
       plan[field] = idx;
       usedIndices.add(idx);
@@ -202,7 +273,12 @@ function detectHeaderAndColumns(rows: unknown[][]): ParsedColumnPlan | null {
     if (!h) return;
     if (h === 'turno' || (h.includes('turno') && !h.includes('ingreso'))) {
       assign('turno', i);
-    } else if (h === 'estado' || h === 'situacion' || h === 'estatus' || h === 'status') {
+    } else if (
+      h === 'estado' ||
+      h === 'situacion' ||
+      h === 'estatus' ||
+      h === 'status'
+    ) {
       assign('estado', i);
     } else if (h === 'cargo' || h === 'rol' || h === 'puesto') {
       if (plan.cargo === -1) {
@@ -211,17 +287,36 @@ function detectHeaderAndColumns(rows: unknown[][]): ParsedColumnPlan | null {
         // The MIPE sheet has a duplicate "CARGO" header where the 2nd column holds ACTIVO / RETIRO
         assign('estado', i);
       }
-    } else if (h.includes('id rh') || h === 'idrh' || h === 'codigo') {
+    } else if (
+      h.includes('id rh') ||
+      h === 'idrh' ||
+      h === 'codigo' ||
+      h === 'id'
+    ) {
       assign('idRh', i);
-    } else if (h.includes('nombre')) {
+    } else if (
+      h.includes('nombre') ||
+      h.includes('trabajador') ||
+      h.includes('colaborador') ||
+      h.includes('empleado') ||
+      h.includes('funcionario') ||
+      h.includes('operario') ||
+      h.includes('apellido') ||
+      h === 'persona' ||
+      h === 'personal'
+    ) {
       assign('nombre', i);
     } else if (h.includes('tipo') && h.includes('doc')) {
       assign('tipoDocumento', i);
     } else if (
       (h.includes('numero') && h.includes('doc')) ||
+      (h.includes('num') && h.includes('doc')) ||
+      (h.includes('nro') && h.includes('doc')) ||
       h.includes('cedula') ||
+      h.includes('identificacion') ||
       h === 'documento' ||
       h === 'cc' ||
+      h === 'c.c' ||
       h === 'no documento'
     ) {
       assign('numeroDocumento', i);
@@ -231,13 +326,25 @@ function detectHeaderAndColumns(rows: unknown[][]): ParsedColumnPlan | null {
       assign('fechaNacimiento', i);
     } else if (h === 'edad') {
       assign('edad', i);
-    } else if (h.includes('ingreso') && h.includes('turno')) {
+    } else if (
+      (h.includes('ingreso') && h.includes('turno')) ||
+      (h.includes('fecha') &&
+        h.includes('ingreso') &&
+        !h.includes('ex') &&
+        !h.includes('examen'))
+    ) {
       assign('fechaIngresoTurno', i);
-    } else if (h.includes('ex') && h.includes('ingreso')) {
+    } else if (
+      (h.includes('ex') && h.includes('ingreso')) ||
+      (h.includes('examen') && h.includes('ingreso'))
+    ) {
       assign('fechaExIngreso', i);
     } else if (h.includes('periodico') || h.includes('periodic')) {
       assign('fechaExPeriodico', i);
-    } else if (h.includes('ex') && h.includes('retiro')) {
+    } else if (
+      (h.includes('ex') && h.includes('retiro')) ||
+      (h.includes('examen') && h.includes('retiro'))
+    ) {
       assign('fechaExRetiro', i);
     } else if (h.includes('sena') || h.includes('curso')) {
       assign('cursoSena', i);
@@ -260,8 +367,8 @@ export function parseMipeSheetRows(
   rows: unknown[][],
   sheetName: string,
   tab: MipeTabKey
-): { records: MipeExamenRecord[]; meta: MipeSheetMeta } {
-  const plan = detectHeaderAndColumns(rows);
+): { records: MipeExamenRecord[]; meta: MipeSheetMeta; reason?: string } {
+  const plan = detectHeaderAndColumns(rows, true);
   if (!plan) {
     return {
       records: [],
@@ -272,6 +379,7 @@ export function parseMipeSheetRows(
         headers: [],
         extraHeaders: [],
       },
+      reason: 'No se encontraron encabezados válidos en las primeras 25 filas',
     };
   }
 
@@ -280,19 +388,28 @@ export function parseMipeSheetRows(
     return String(row[idx] ?? '').trim();
   };
 
+  const hasIdentityColumns =
+    plan.nombre !== -1 || plan.numeroDocumento !== -1 || plan.idRh !== -1;
+
   const records: MipeExamenRecord[] = [];
   for (let r = plan.headerRowIdx + 1; r < rows.length; r++) {
     const row = Array.isArray(rows[r]) ? rows[r] : [];
     const nombre = getCell(row, plan.nombre);
     const numeroDocumento = getCell(row, plan.numeroDocumento);
     const idRh = getCell(row, plan.idRh);
-    if (!nombre && !numeroDocumento && !idRh) continue;
 
     const extraFields: Record<string, string> = {};
     plan.extraCols.forEach((col) => {
       const val = formatMipeCellDate(getCell(row, col.idx));
       if (val) extraFields[col.label] = val;
     });
+
+    if (hasIdentityColumns) {
+      if (!nombre && !numeroDocumento && !idRh) continue;
+    } else {
+      const nonEmptyCount = row.filter((c) => String(c ?? '').trim() !== '').length;
+      if (nonEmptyCount < 2) continue;
+    }
 
     const rawEstado = getCell(row, plan.estado).toUpperCase();
     const estado = rawEstado || '';
@@ -332,6 +449,8 @@ export function parseMipeSheetRows(
       headers: plan.headers.filter(Boolean),
       extraHeaders: plan.extraCols.map((c) => c.label),
     },
+    reason:
+      records.length === 0 ? 'La hoja no contiene filas de datos válidas' : undefined,
   };
 }
 

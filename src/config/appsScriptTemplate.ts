@@ -834,6 +834,32 @@ function getMipeSpreadsheet_(customId) {
   throw new Error('No se encontró el archivo "MIPE" en Google Drive. Indica su ID o URL en la configuración.');
 }
 
+function readAllMipeSheetsUnified_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  const result = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) continue;
+    const raw = sh.getRange(1, 1, lastRow, lastCol).getValues();
+    const rows = raw.map(function (row) {
+      return row.map(function (cell) {
+        if (cell instanceof Date) {
+          return Utilities.formatDate(cell, tz, 'dd/MM/yyyy');
+        }
+        return cell === null || cell === undefined ? '' : String(cell);
+      });
+    });
+    result.push({
+      sheetName: sh.getName(),
+      rows: rows,
+    });
+  }
+  return result;
+}
+
 function readAllAccidentalidadSheets_(ss) {
   const tz = ss.getSpreadsheetTimeZone();
   const sheets = ss.getSheets();
@@ -952,11 +978,13 @@ function doGet(e) {
     if (action === 'getMipe') {
       const mipeCustomId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
       const mipeSs = getMipeSpreadsheet_(mipeCustomId);
-      const mipeSheets = readAllAccidentalidadSheets_(mipeSs);
+      const mipeAllSheetNames = mipeSs.getSheets().map(function (s) { return s.getName(); });
+      const mipeSheets = readAllMipeSheetsUnified_(mipeSs);
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         spreadsheetId: mipeSs.getId(),
         spreadsheetName: mipeSs.getName(),
+        sheetNames: mipeAllSheetNames,
         sheets: mipeSheets,
         timestamp: new Date().toISOString(),
       })).setMimeType(ContentService.MimeType.JSON);
@@ -3302,7 +3330,7 @@ function readAllMipeSheets_(ss) {
     const sh = sheets[i];
     const lastRow = sh.getLastRow();
     const lastCol = sh.getLastColumn();
-    if (lastRow < 2 || lastCol < 2) continue;
+    if (lastRow < 2 || lastCol < 1) continue;
     const raw = sh.getRange(1, 1, lastRow, lastCol).getValues();
     const rows = raw.map(function (row) {
       return row.map(function (cell) {
@@ -3325,12 +3353,13 @@ function doGet(e) {
     const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getMipe';
     const customId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
     const ss = getMipeSpreadsheet_(customId);
+    const sheetNames = ss.getSheets().map(function (s) { return s.getName(); });
     if (action === 'ping') {
       return ContentService.createTextOutput(JSON.stringify({
         success: true,
         spreadsheetId: ss.getId(),
         spreadsheetName: ss.getName(),
-        sheetNames: ss.getSheets().map(function (s) { return s.getName(); }),
+        sheetNames: sheetNames,
       })).setMimeType(ContentService.MimeType.JSON);
     }
     const sheets = readAllMipeSheets_(ss);
@@ -3338,6 +3367,7 @@ function doGet(e) {
       success: true,
       spreadsheetId: ss.getId(),
       spreadsheetName: ss.getName(),
+      sheetNames: sheetNames,
       sheets: sheets,
       timestamp: new Date().toISOString(),
     })).setMimeType(ContentService.MimeType.JSON);
