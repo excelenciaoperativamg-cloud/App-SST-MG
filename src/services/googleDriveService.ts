@@ -24,6 +24,7 @@ import { formatSedeShort } from '../config/constants';
 import { auditService } from './auditService';
 import { storageService } from './storageService';
 import { pesvDriveService } from './pesvDriveService';
+import { mipeDriveService } from './mipeDriveService';
 import { permissionsFirebaseService } from './permissionsFirebaseService';
 
 const APPS_SCRIPT_STORAGE_KEY = 'mg_sst_apps_script_url';
@@ -2878,6 +2879,10 @@ export const googleDriveService = {
 
         if (canPesvSync) {
           tasks.push(pesvDriveService.tryAutoSyncFromDrive(options).catch(() => null));
+        }
+
+        if (mipeDriveService.isConfigured()) {
+          tasks.push(mipeDriveService.tryAutoSyncFromDrive(options).catch(() => null));
         }
 
         // Wait for primary tasks first; only call syncSSTRecordsFromDrive separately if getAll didn't already include sstRecords

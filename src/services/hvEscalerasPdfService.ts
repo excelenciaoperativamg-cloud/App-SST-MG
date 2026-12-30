@@ -7,6 +7,35 @@ const BORDER_COLOR: [number, number, number] = [40, 40, 40];
 const LABEL_COLOR: [number, number, number] = [20, 20, 20];
 const VALUE_COLOR: [number, number, number] = [30, 41, 59];
 
+const MG_LOGO_URL = '/assets/aistudio/logo_639f00ab.png';
+let cachedMgLogoDataUrl: string | null = null;
+
+async function loadMgLogoDataUrl(): Promise<string | null> {
+  if (cachedMgLogoDataUrl) return cachedMgLogoDataUrl;
+  try {
+    const resp = await fetch(MG_LOGO_URL);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    if (dataUrl) cachedMgLogoDataUrl = dataUrl;
+    return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeEmpresaName(name?: string): string {
+  const s = String(name || '').trim();
+  if (/gesti[oó]n(?:es)?\s+y\s+representaciones\s+ch[ií]a/i.test(s)) return '';
+  return s;
+}
+
 function formatDateDisplay(iso?: string): string {
   const s = String(iso || '').trim();
   const match = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -94,7 +123,8 @@ function drawCellText(
 }
 
 export const hvEscalerasPdfService = {
-  generatePdf(hv: EscaleraHojaVida): GeneratedPdfResult {
+  async generatePdf(hv: EscaleraHojaVida): Promise<GeneratedPdfResult> {
+    const logoDataUrl = await loadMgLogoDataUrl();
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
@@ -110,61 +140,37 @@ export const hvEscalerasPdfService = {
     doc.setLineWidth(0.28);
 
     // -------------------------------------------------------------
-    // HEADER DOCUMENTAL (matching attached PDF format)
+    // HEADER DOCUMENTAL (logo MG a la izquierda, sin GHT ni bloque de versión)
     // -------------------------------------------------------------
-    const headerH = 18;
+    const headerH = 19;
     const logoColW = 36;
-    const metaColW = 32;
-    const titleColW = contentW - logoColW - metaColW;
+    const titleColW = contentW - logoColW;
 
     doc.rect(marginX, y, logoColW, headerH);
     doc.rect(marginX + logoColW, y, titleColW, headerH);
-    doc.rect(marginX + logoColW + titleColW, y, metaColW, headerH);
 
-    // Company brand block inside logo box
+    // MG Consultores logo preserving original style, color and aspect ratio
+    fitImageInBox(doc, logoDataUrl || undefined, marginX, y, logoColW, headerH);
+
+    // Title block
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14);
-    doc.setTextColor(...GREEN_HEADER);
-    doc.text('GHT', marginX + logoColW / 2, y + 8.5, { align: 'center' });
-    doc.setFontSize(5.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('GROWERS HUB TRADING', marginX + logoColW / 2, y + 12.8, {
-      align: 'center',
-    });
-
-    // Center title
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(8.2);
+    doc.setTextColor(10, 41, 88);
     doc.text(
-      (hv.nombreEmpresa || 'GESTIONES Y REPRESENTACIONES CHÍA SAS').toUpperCase(),
-      marginX + logoColW + 3,
-      y + 7.5
+      'SISTEMA DE GESTIÓN DE SEGURIDAD Y SALUD EN EL TRABAJO',
+      marginX + logoColW + titleColW / 2,
+      y + 7.2,
+      { align: 'center' }
     );
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
+    doc.setFontSize(10.8);
+    doc.setTextColor(15, 23, 42);
     doc.text(
       'HOJA DE VIDA DE ESCALERAS DE EXTENSIÓN',
-      marginX + logoColW + 3,
-      y + 13.2
+      marginX + logoColW + titleColW / 2,
+      y + 13.5,
+      { align: 'center' }
     );
-
-    // Meta rows (Versión / Fecha / Página)
-    const metaRowH = headerH / 3;
-    doc.line(marginX + logoColW + titleColW, y + metaRowH, marginX + contentW, y + metaRowH);
-    doc.line(marginX + logoColW + titleColW, y + metaRowH * 2, marginX + contentW, y + metaRowH * 2);
-    drawCellText(doc, hv.versionDocumento || 'Versión 1', marginX + logoColW + titleColW, y, metaColW, metaRowH, {
-      fontSize: 7.2,
-      align: 'center',
-    });
-    drawCellText(doc, hv.fechaDocumento || 'Junio 2023', marginX + logoColW + titleColW, y + metaRowH, metaColW, metaRowH, {
-      fontSize: 7.2,
-      align: 'center',
-    });
-    drawCellText(doc, 'Página 1 de 1', marginX + logoColW + titleColW, y + metaRowH * 2, metaColW, metaRowH, {
-      fontSize: 7.2,
-      align: 'center',
-    });
 
     y += headerH + 4;
 
@@ -223,7 +229,7 @@ export const hvEscalerasPdfService = {
     const rowH = 6.2;
 
     const ubicacionRows: Array<[string, string]> = [
-      ['NOMBRE EMPRESA', hv.nombreEmpresa],
+      ['NOMBRE EMPRESA', sanitizeEmpresaName(hv.nombreEmpresa)],
       ['CENTRO DE TRABAJO', hv.centroTrabajo],
       ['UBICACIÓN FÍSICA', hv.ubicacionFisica],
     ];

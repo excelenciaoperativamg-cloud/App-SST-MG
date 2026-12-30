@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   HardHat,
   Image as ImageIcon,
-  BookOpen,
   FileSpreadsheet,
   ClipboardCheck,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ import { hvEscalerasPdfService } from '../../services/hvEscalerasPdfService';
 import { GeneratedPdfResult } from '../../services/brigadaPdfService';
 import { BrigadaPdfPreviewModal } from '../emergency/brigada/BrigadaPdfPreviewModal';
 import { HVEscaleraModal } from './HVEscaleraModal';
-import { EspecificacionesTecnicasEscalera } from './EspecificacionesTecnicasEscalera';
 import { InspeccionesEscaleraView } from './InspeccionesEscaleraView';
 
 const formatDateShort = (iso?: string): string => {
@@ -41,9 +39,9 @@ export const HVEscalerasView: React.FC = () => {
   const { user, canEdit, canAdmin, activeSiteId } = useAuth();
   const { sedes } = useSST();
 
-  const [activeSubTab, setActiveSubTab] = useState<
-    'hojas_vida' | 'especificaciones' | 'inspeccion'
-  >('hojas_vida');
+  const [activeSubTab, setActiveSubTab] = useState<'hojas_vida' | 'inspeccion'>(
+    'hojas_vida'
+  );
   const [items, setItems] = useState<EscaleraHojaVida[]>(() =>
     storageService.getAlturasHVEscaleras()
   );
@@ -161,8 +159,8 @@ export const HVEscalerasView: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handlePreviewPdf = (hv: EscaleraHojaVida) => {
-    setPdfPreview(hvEscalerasPdfService.generatePdf(hv));
+  const handlePreviewPdf = async (hv: EscaleraHojaVida) => {
+    setPdfPreview(await hvEscalerasPdfService.generatePdf(hv));
   };
 
   const handleConfirmDelete = () => {
@@ -199,18 +197,6 @@ export const HVEscalerasView: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setActiveSubTab('especificaciones')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-            activeSubTab === 'especificaciones'
-              ? 'bg-white text-[#0A2958] shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <BookOpen className="w-3.5 h-3.5 text-[#008C56]" />
-          <span>Especificaciones técnicas</span>
-        </button>
-        <button
-          type="button"
           onClick={() => setActiveSubTab('inspeccion')}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
             activeSubTab === 'inspeccion'
@@ -226,9 +212,7 @@ export const HVEscalerasView: React.FC = () => {
         </button>
       </div>
 
-      {activeSubTab === 'especificaciones' ? (
-        <EspecificacionesTecnicasEscalera />
-      ) : activeSubTab === 'inspeccion' ? (
+      {activeSubTab === 'inspeccion' ? (
         <InspeccionesEscaleraView />
       ) : (
         <>
@@ -391,7 +375,7 @@ export const HVEscalerasView: React.FC = () => {
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
                 {items.length === 0
-                  ? 'Registra la primera hoja de vida con su registro fotográfico, especificaciones técnicas, responsable y última inspección.'
+                  ? 'Registra la primera hoja de vida con su registro fotográfico, datos del equipo, responsable y última inspección.'
                   : 'Prueba cambiando el término de búsqueda o los filtros de sede y estado.'}
               </p>
             </div>

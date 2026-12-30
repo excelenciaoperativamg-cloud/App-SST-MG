@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   Wrench,
   Sprout,
+  ArrowRight,
+  Lock,
 } from 'lucide-react';
 import {
   InspeccionTSAChecklistRecord,
@@ -62,6 +64,8 @@ export const PermisoTSAView: React.FC = () => {
     useState<TipoChecklistTSA>('sistemas_acceso');
   const [checklistToEdit, setChecklistToEdit] =
     useState<InspeccionTSAChecklistRecord | null>(null);
+  const [checklistLinkedPermiso, setChecklistLinkedPermiso] =
+    useState<PermisoTSARecord | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<
     | { kind: 'permiso'; item: PermisoTSARecord }
@@ -71,8 +75,10 @@ export const PermisoTSAView: React.FC = () => {
 
   const [pdfPreview, setPdfPreview] = useState<GeneratedPdfResult | null>(null);
   const [banner, setBanner] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'info';
     message: string;
+    actionLabel?: string;
+    onAction?: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -119,6 +125,24 @@ export const PermisoTSAView: React.FC = () => {
     return { sistemas, invernaderos };
   }, [checklists]);
 
+  const getLinkedForPermiso = (permiso: PermisoTSARecord) => {
+    const match = (c: InspeccionTSAChecklistRecord) =>
+      (c.permisoId && c.permisoId === permiso.id) ||
+      (c.permisoConsecutivo &&
+        permiso.consecutivo &&
+        c.permisoConsecutivo === permiso.consecutivo);
+    const sistemasAcceso =
+      checklists.find((c) => c.tipoLista === 'sistemas_acceso' && match(c)) || null;
+    const invernaderos =
+      checklists.find((c) => c.tipoLista === 'invernaderos' && match(c)) || null;
+    return { sistemasAcceso, invernaderos };
+  };
+
+  const permisosConSistemasAcceso = useMemo(
+    () => permisos.filter((p) => Boolean(getLinkedForPermiso(p).sistemasAcceso)),
+    [permisos, checklists]
+  );
+
   const filteredChecklists = useMemo(() => {
     const tipo: TipoChecklistTSA =
       activeTab === 'invernaderos' ? 'invernaderos' : 'sistemas_acceso';
@@ -132,6 +156,7 @@ export const PermisoTSAView: React.FC = () => {
       }
       if (!q) return true;
       return (
+        String(c.permisoConsecutivo || '').toLowerCase().includes(q) ||
         String(c.area || '').toLowerCase().includes(q) ||
         String(c.responsableNombre || '').toLowerCase().includes(q) ||
         String(c.identificadorEquipo || '').toLowerCase().includes(q) ||
@@ -168,15 +193,73 @@ export const PermisoTSAView: React.FC = () => {
     return { total: filteredChecklists.length, aptos, noAptos, pendientes };
   }, [filteredChecklists]);
 
+  const openChecklistForPermiso = (
+    tipo: TipoChecklistTSA,
+    permiso: PermisoTSARecord | null,
+    existing?: InspeccionTSAChecklistRecord | null
+  ) => {
+    if (!existing && tipo === 'invernaderos' && permiso) {
+      const { sistemasAcceso } = getLinkedForPermiso(permiso);
+      if (!sistemasAcceso) {
+        setBanner({
+          type: 'error',
+          message: `Primero debes completar la verificación de Sistemas de acceso para el permiso ${permiso.consecutivo}.`,
+          actionLabel: 'Ir a Sistemas de acceso',
+          onAction: () => openChecklistForPermiso('sistemas_acceso', permiso, null),
+        });
+        return;
+      }
+    }
+    setChecklistTipoModal(tipo);
+    setChecklistLinkedPermiso(permiso);
+    setChecklistToEdit(existing || null);
+    setIsChecklistModalOpen(true);
+  };
+
   const handleOpenNew = () => {
     if (activeTab === 'permiso') {
       setPermisoToEdit(null);
       setIsPermisoModalOpen(true);
-    } else {
-      setChecklistTipoModal(activeTab);
-      setChecklistToEdit(null);
-      setIsChecklistModalOpen(true);
+      return;
     }
+    if (activeTab === 'sistemas_acceso') {
+      if (permisos.length === 0) {
+        setBanner({
+          type: 'error',
+          message:
+            'Primero debes generar un Permiso TSA para crear el consecutivo y enlazar la verificación de Sistemas de acceso.',
+          actionLabel: 'Crear Permiso TSA',
+          onAction: () => {
+            setActiveTab('permiso');
+            setPermisoToEdit(null);
+            setIsPermisoModalOpen(true);
+          },
+        });
+        return;
+      }
+      openChecklistForPermiso('sistemas_acceso', null, null);
+      return;
+    }
+    // Invernaderos
+    if (permisosConSistemasAcceso.length === 0) {
+      setBanner({
+        type: 'error',
+        message:
+          permisos.length === 0
+            ? 'Primero genera un Permiso TSA y completa la verificación de Sistemas de acceso antes de evaluar Invernaderos.'
+            : 'Para registrar la verificación de Invernaderos, primero completa la verificación de Sistemas de acceso en un Permiso TSA.',
+        actionLabel: permisos.length === 0 ? 'Crear Permiso TSA' : 'Ver Permisos TSA',
+        onAction: () => {
+          setActiveTab('permiso');
+          if (permisos.length === 0) {
+            setPermisoToEdit(null);
+            setIsPermisoModalOpen(true);
+          }
+        },
+      });
+      return;
+    }
+    openChecklistForPermiso('invernaderos', null, null);
   };
 
   const handleConfirmDelete = () => {
@@ -202,7 +285,8 @@ export const PermisoTSAView: React.FC = () => {
   };
 
   const handlePreviewPermisoPdf = async (item: PermisoTSARecord) => {
-    const pdf = await permisoTsaPdfService.generatePermisoPdf(item);
+    const linked = getLinkedForPermiso(item);
+    const pdf = await permisoTsaPdfService.generatePermisoPdf(item, linked);
     setPdfPreview(pdf);
   };
 
@@ -233,7 +317,7 @@ export const PermisoTSAView: React.FC = () => {
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>Permiso TSA</span>
+            <span>1. Permiso TSA</span>
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 activeTab === 'permiso'
@@ -245,6 +329,8 @@ export const PermisoTSAView: React.FC = () => {
             </span>
           </button>
 
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
+
           <button
             type="button"
             onClick={() => setActiveTab('sistemas_acceso')}
@@ -255,7 +341,7 @@ export const PermisoTSAView: React.FC = () => {
             }`}
           >
             <Wrench className="w-4 h-4" />
-            <span>Sistemas de acceso</span>
+            <span>2. Sistemas de acceso</span>
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 activeTab === 'sistemas_acceso'
@@ -267,6 +353,8 @@ export const PermisoTSAView: React.FC = () => {
             </span>
           </button>
 
+          <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
+
           <button
             type="button"
             onClick={() => setActiveTab('invernaderos')}
@@ -277,7 +365,7 @@ export const PermisoTSAView: React.FC = () => {
             }`}
           >
             <Sprout className="w-4 h-4" />
-            <span>Invernaderos</span>
+            <span>3. Invernaderos</span>
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                 activeTab === 'invernaderos'
@@ -302,23 +390,51 @@ export const PermisoTSAView: React.FC = () => {
         )}
       </div>
 
+      {/* Sequence note */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-bold text-[#0A2958]">Secuencia del Permiso TSA:</span>
+        <span>1. Genera el Permiso TSA (asigna el consecutivo)</span>
+        <ArrowRight className="w-3 h-3 text-slate-400" />
+        <span>2. Verifica Sistemas de acceso</span>
+        <ArrowRight className="w-3 h-3 text-slate-400" />
+        <span>3. Verifica Invernaderos</span>
+      </div>
+
       {/* Banner */}
       {banner && (
         <div
-          className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
             banner.type === 'success'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : banner.type === 'info'
+              ? 'border-sky-200 bg-sky-50 text-sky-800'
               : 'border-red-200 bg-red-50 text-red-700'
           }`}
         >
           <span>{banner.message}</span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-current opacity-70 hover:opacity-100 cursor-pointer"
-          >
-            ×
-          </button>
+          <div className="flex items-center gap-2">
+            {banner.actionLabel && banner.onAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = banner.onAction;
+                  setBanner(null);
+                  fn?.();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0A2958] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#0c3570] cursor-pointer"
+              >
+                <span>{banner.actionLabel}</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-current opacity-70 hover:opacity-100 cursor-pointer px-1"
+            >
+              ×
+            </button>
+          </div>
         </div>
       )}
 
@@ -387,8 +503,8 @@ export const PermisoTSAView: React.FC = () => {
               activeTab === 'permiso'
                 ? 'Buscar por consecutivo, lugar, actividad o responsable...'
                 : activeTab === 'sistemas_acceso'
-                ? 'Buscar por sede, área o responsable...'
-                : 'Buscar por sede, área, bloque o responsable...'
+                ? 'Buscar por consecutivo TSA, sede, área o responsable...'
+                : 'Buscar por consecutivo TSA, sede, área, bloque o responsable...'
             }
             className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-800 focus:border-[#008C56] focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-100"
           />
@@ -440,12 +556,15 @@ export const PermisoTSAView: React.FC = () => {
                     <th className="px-4 py-3">Sede / Lugar</th>
                     <th className="px-4 py-3">Actividad</th>
                     <th className="px-4 py-3">Responsable</th>
+                    <th className="px-4 py-3">Verificaciones enlazadas</th>
                     <th className="px-4 py-3">Estado</th>
                     <th className="px-4 py-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredPermisos.map((p) => (
+                  {filteredPermisos.map((p) => {
+                    const { sistemasAcceso, invernaderos } = getLinkedForPermiso(p);
+                    return (
                     <tr key={p.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 font-bold text-[#0A2958] whitespace-nowrap">
                         {p.consecutivo}
@@ -465,10 +584,10 @@ export const PermisoTSAView: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-800 truncate max-w-[200px]">
+                        <div className="font-medium text-slate-800 truncate max-w-[180px]">
                           {p.tipoActividad || '—'}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                        <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
                           {p.sistemaAcceso || ''}
                         </div>
                       </td>
@@ -476,6 +595,79 @@ export const PermisoTSAView: React.FC = () => {
                         <div className="font-medium">{p.responsableEmision || '—'}</div>
                         <div className="text-[11px] text-slate-500">
                           {p.trabajadores.length} trabajador(es)
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col gap-1 min-w-[165px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openChecklistForPermiso('sistemas_acceso', p, sistemasAcceso)
+                            }
+                            className={`inline-flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                              sistemasAcceso
+                                ? sistemasAcceso.enOptimasCondiciones === 'NO'
+                                  ? 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                : 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <Wrench className="w-3 h-3" />
+                              2. Acceso
+                            </span>
+                            <span>
+                              {sistemasAcceso
+                                ? sistemasAcceso.enOptimasCondiciones === 'SI'
+                                  ? 'Apto'
+                                  : sistemasAcceso.enOptimasCondiciones === 'NO'
+                                  ? 'No apto'
+                                  : 'Hecha'
+                                : 'Realizar'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!sistemasAcceso && !invernaderos}
+                            onClick={() =>
+                              openChecklistForPermiso('invernaderos', p, invernaderos)
+                            }
+                            title={
+                              !sistemasAcceso && !invernaderos
+                                ? 'Completa primero la verificación de Sistemas de acceso'
+                                : undefined
+                            }
+                            className={`inline-flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-bold transition-colors ${
+                              invernaderos
+                                ? invernaderos.enOptimasCondiciones === 'NO'
+                                  ? 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100 cursor-pointer'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 cursor-pointer'
+                                : sistemasAcceso
+                                ? 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50 cursor-pointer'
+                                : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              {!sistemasAcceso && !invernaderos ? (
+                                <Lock className="w-3 h-3" />
+                              ) : (
+                                <Sprout className="w-3 h-3" />
+                              )}
+                              3. Invernad.
+                            </span>
+                            <span>
+                              {invernaderos
+                                ? invernaderos.enOptimasCondiciones === 'SI'
+                                  ? 'Apto'
+                                  : invernaderos.enOptimasCondiciones === 'NO'
+                                  ? 'No apto'
+                                  : 'Hecha'
+                                : sistemasAcceso
+                                ? 'Realizar'
+                                : 'Bloqueado'}
+                            </span>
+                          </button>
                         </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -527,7 +719,8 @@ export const PermisoTSAView: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -565,6 +758,7 @@ export const PermisoTSAView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-600">
                   <tr>
+                    <th className="px-4 py-3">Permiso TSA</th>
                     <th className="px-4 py-3">Fecha</th>
                     <th className="px-4 py-3">Sede</th>
                     <th className="px-4 py-3">Área</th>
@@ -577,8 +771,22 @@ export const PermisoTSAView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredChecklists.map((c) => (
+                  {filteredChecklists.map((c) => {
+                    const linkedPermisoObj =
+                      permisos.find(
+                        (p) =>
+                          (c.permisoId && p.id === c.permisoId) ||
+                          (c.permisoConsecutivo && p.consecutivo === c.permisoConsecutivo)
+                      ) || null;
+                    const linkedInvernadero =
+                      activeTab === 'sistemas_acceso' && linkedPermisoObj
+                        ? getLinkedForPermiso(linkedPermisoObj).invernaderos
+                        : null;
+                    return (
                     <tr key={c.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-bold text-[#0A2958] whitespace-nowrap">
+                        {c.permisoConsecutivo || 'Sin enlazar'}
+                      </td>
                       <td className="px-4 py-3 font-semibold text-slate-800 whitespace-nowrap">
                         {formatDateShort(c.fechaInspeccion)}
                       </td>
@@ -613,6 +821,26 @@ export const PermisoTSAView: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {activeTab === 'sistemas_acceso' &&
+                            linkedPermisoObj &&
+                            !linkedInvernadero &&
+                            canEdit() && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openChecklistForPermiso(
+                                    'invernaderos',
+                                    linkedPermisoObj,
+                                    null
+                                  )
+                                }
+                                title="Continuar a lista de Invernaderos"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-1 text-[10px] font-bold text-[#008C56] hover:bg-emerald-100 cursor-pointer mr-1"
+                              >
+                                <Sprout className="w-3 h-3" />
+                                <span>3. Invernad.</span>
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => handlePreviewChecklistPdf(c)}
@@ -624,11 +852,9 @@ export const PermisoTSAView: React.FC = () => {
                           {canEdit() && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setChecklistTipoModal(c.tipoLista);
-                                setChecklistToEdit(c);
-                                setIsChecklistModalOpen(true);
-                              }}
+                              onClick={() =>
+                                openChecklistForPermiso(c.tipoLista, linkedPermisoObj, c)
+                              }
                               title="Editar verificación"
                               className="rounded-lg p-1.5 text-slate-600 hover:bg-emerald-50 hover:text-[#008C56] cursor-pointer"
                             >
@@ -648,7 +874,8 @@ export const PermisoTSAView: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -662,31 +889,72 @@ export const PermisoTSAView: React.FC = () => {
         onClose={() => setIsPermisoModalOpen(false)}
         recordToEdit={permisoToEdit}
         defaultSedeId={effectiveSede}
-        onSaved={(saved) =>
-          setBanner({
-            type: 'success',
-            message: `Permiso TSA ${saved.consecutivo} guardado correctamente.`,
-          })
-        }
+        onSaved={(saved) => {
+          const isNew = !permisoToEdit;
+          const linked = getLinkedForPermiso(saved);
+          if (isNew || !linked.sistemasAcceso) {
+            setBanner({
+              type: 'success',
+              message: `Permiso TSA ${saved.consecutivo} guardado. Siguiente paso: realiza la verificación de Sistemas de acceso.`,
+              actionLabel: `2. Verificar Acceso (${saved.consecutivo})`,
+              onAction: () => openChecklistForPermiso('sistemas_acceso', saved, null),
+            });
+          } else {
+            setBanner({
+              type: 'success',
+              message: `Permiso TSA ${saved.consecutivo} actualizado correctamente.`,
+            });
+          }
+        }}
         onPreviewPdf={(pdf) => setPdfPreview(pdf)}
       />
 
       <ChecklistTSAModal
         isOpen={isChecklistModalOpen}
         tipoLista={checklistTipoModal}
-        onClose={() => setIsChecklistModalOpen(false)}
+        onClose={() => {
+          setIsChecklistModalOpen(false);
+          setChecklistLinkedPermiso(null);
+        }}
         recordToEdit={checklistToEdit}
+        linkedPermiso={checklistLinkedPermiso}
         defaultSedeId={effectiveSede}
-        onSaved={() =>
+        onSaved={(saved) => {
+          const linkedPermisoObj =
+            permisos.find(
+              (p) =>
+                (saved.permisoId && p.id === saved.permisoId) ||
+                (saved.permisoConsecutivo && p.consecutivo === saved.permisoConsecutivo)
+            ) || checklistLinkedPermiso;
+          const ref = saved.permisoConsecutivo ? ` (${saved.permisoConsecutivo})` : '';
+          if (saved.tipoLista === 'sistemas_acceso' && linkedPermisoObj) {
+            const hasInv = checklists.some(
+              (c) =>
+                c.tipoLista === 'invernaderos' &&
+                ((c.permisoId && c.permisoId === linkedPermisoObj.id) ||
+                  (c.permisoConsecutivo &&
+                    c.permisoConsecutivo === linkedPermisoObj.consecutivo))
+            );
+            if (!hasInv) {
+              setBanner({
+                type: 'success',
+                message: `Verificación de Sistemas de acceso${ref} guardada. Siguiente paso: realiza la verificación de Invernaderos.`,
+                actionLabel: `3. Verificar Invernaderos${ref}`,
+                onAction: () =>
+                  openChecklistForPermiso('invernaderos', linkedPermisoObj, null),
+              });
+              return;
+            }
+          }
           setBanner({
             type: 'success',
             message: `Lista de verificación de ${
-              checklistTipoModal === 'invernaderos'
+              saved.tipoLista === 'invernaderos'
                 ? 'Invernaderos'
                 : 'Sistemas de acceso'
-            } guardada correctamente.`,
-          })
-        }
+            }${ref} guardada correctamente.`,
+          });
+        }}
         onPreviewPdf={(pdf) => setPdfPreview(pdf)}
       />
 
@@ -708,6 +976,16 @@ export const PermisoTSAView: React.FC = () => {
                     ? `el permiso ${deleteTarget.item.consecutivo}`
                     : 'esta lista de verificación'}.
                 </p>
+                {deleteTarget.kind === 'permiso' &&
+                  (() => {
+                    const lk = getLinkedForPermiso(deleteTarget.item);
+                    if (!lk.sistemasAcceso && !lk.invernaderos) return null;
+                    return (
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1.5">
+                        Este permiso tiene listas de verificación enlazadas que conservarán el consecutivo como referencia histórica.
+                      </p>
+                    );
+                  })()}
               </div>
             </div>
             <div className="flex justify-end gap-2">

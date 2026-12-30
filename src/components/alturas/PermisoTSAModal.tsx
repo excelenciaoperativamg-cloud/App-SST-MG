@@ -91,12 +91,7 @@ const buildEmptyWorker = (partial?: Partial<TrabajadorAutorizadoTSA>): Trabajado
   firma: partial?.firma || '',
 });
 
-const buildConsecutive = () => {
-  const existing = storageService.getAlturasPermisosTSA();
-  const nextNum = existing.length + 1;
-  const year = new Date().getFullYear();
-  return `TSA-${year}-${String(nextNum).padStart(4, '0')}`;
-};
+const buildConsecutive = () => storageService.getNextPermisoTSAConsecutivo();
 
 const inputCls =
   'w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#008C56] focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-colors';

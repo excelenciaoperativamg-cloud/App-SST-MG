@@ -12,6 +12,7 @@ export type AppModulePermissionKey =
   | 'pesv'
   | 'alturas_hv'
   | 'alturas_permiso_tsa'
+  | 'reservorio'
   | 'mipe';
 
 export interface PermissionModuleMeta {
@@ -74,13 +75,19 @@ export const APP_PERMISSION_MODULES: PermissionModuleMeta[] = [
     key: 'alturas_hv',
     group: 'Alturas',
     label: 'HV Escaleras',
-    description: 'Hoja de vida, especificaciones técnicas e inspecciones de escaleras.',
+    description: 'Hojas de vida e inspecciones de escaleras, arnés y eslinga.',
   },
   {
     key: 'alturas_permiso_tsa',
     group: 'Alturas',
     label: 'Permiso TSA',
     description: 'Permiso de Trabajo Seguro en Alturas y listas de verificación.',
+  },
+  {
+    key: 'reservorio',
+    group: 'Reservorio',
+    label: 'Permiso Trabajo en Reservorio',
+    description: 'Permiso para trabajo seguro en reservorio, lista de chequeo, socialización, autorización y cierre.',
   },
   {
     key: 'mipe',

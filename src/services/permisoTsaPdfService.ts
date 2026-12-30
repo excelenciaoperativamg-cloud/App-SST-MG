@@ -21,7 +21,7 @@ const TEXT_DARK: [number, number, number] = [15, 23, 42];
 const TEXT_MUTED: [number, number, number] = [71, 85, 105];
 const LIGHT_BG: [number, number, number] = [241, 245, 249];
 
-const GHT_LOGO_URL = '/assets/alturas/ght_logo.png';
+const MG_LOGO_URL = '/assets/aistudio/logo_639f00ab.png';
 const imgCache: Record<string, string> = {};
 
 async function loadPublicImageAsDataUrl(url: string): Promise<string | null> {
@@ -112,7 +112,7 @@ function drawCorporateHeader(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(...NAVY_DARK);
-  doc.text('GESTIONES Y REPRESENTACIONES CHÍA S.A.S.', margin + logoW + 3, y + 6.5);
+  doc.text('SISTEMA DE GESTIÓN DE SEGURIDAD Y SALUD EN EL TRABAJO', margin + logoW + 3, y + 6.5);
   doc.setFontSize(9.5);
   doc.setTextColor(...GREEN_HEADER);
   const titleLines = doc.splitTextToSize(title, titleW - 6);
@@ -151,8 +151,14 @@ function drawSectionBar(
 }
 
 export const permisoTsaPdfService = {
-  async generatePermisoPdf(record: PermisoTSARecord): Promise<GeneratedPdfResult> {
-    const logoDataUrl = await loadPublicImageAsDataUrl(GHT_LOGO_URL);
+  async generatePermisoPdf(
+    record: PermisoTSARecord,
+    linked?: {
+      sistemasAcceso?: InspeccionTSAChecklistRecord | null;
+      invernaderos?: InspeccionTSAChecklistRecord | null;
+    }
+  ): Promise<GeneratedPdfResult> {
+    const logoDataUrl = await loadPublicImageAsDataUrl(MG_LOGO_URL);
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
     const pageW = doc.internal.pageSize.getWidth();
     const pageH = doc.internal.pageSize.getHeight();
@@ -466,6 +472,35 @@ export const permisoTsaPdfService = {
       y
     );
 
+    if (linked?.sistemasAcceso || linked?.invernaderos) {
+      const fmtStatus = (chk?: InspeccionTSAChecklistRecord | null) => {
+        if (!chk) return 'Pendiente';
+        const res =
+          chk.enOptimasCondiciones === 'SI'
+            ? 'Apto'
+            : chk.enOptimasCondiciones === 'NO'
+            ? 'No apto'
+            : 'Registrada';
+        return `${res} (${formatDateDisplay(chk.fechaInspeccion)})`;
+      };
+      y = drawGridRow(
+        [
+          {
+            label: 'VERIFICACIÓN SISTEMAS DE ACCESO (ENLAZADA)',
+            value: fmtStatus(linked.sistemasAcceso),
+            w: contentW * 0.5,
+          },
+          {
+            label: 'VERIFICACIÓN INVERNADEROS (ENLAZADA)',
+            value: fmtStatus(linked.invernaderos),
+            w: contentW * 0.5,
+          },
+        ],
+        y,
+        7.5
+      );
+    }
+
     // Instrucciones generales
     y += 1.5;
     y = drawSectionBar(doc, 'INSTRUCCIONES GENERALES DE TRABAJO PARA QUE EL PERMISO SE MANTENGA', margin, y, contentW, NAVY_DARK);
@@ -750,7 +785,7 @@ export const permisoTsaPdfService = {
   async generateChecklistPdf(
     record: InspeccionTSAChecklistRecord
   ): Promise<GeneratedPdfResult> {
-    const logoDataUrl = await loadPublicImageAsDataUrl(GHT_LOGO_URL);
+    const logoDataUrl = await loadPublicImageAsDataUrl(MG_LOGO_URL);
     const isInvernadero = record.tipoLista === 'invernaderos';
     const itemsDef = isInvernadero
       ? CHECKLIST_INVERNADEROS_ITEMS
@@ -813,19 +848,29 @@ export const permisoTsaPdfService = {
       y += rowH;
     };
 
-    y = drawSectionBar(doc, '1. DATOS GENERALES DE LA INSPECCIÓN', margin, y, contentW);
+    y = drawSectionBar(
+      doc,
+      `1. DATOS GENERALES DE LA INSPECCIÓN${
+        record.permisoConsecutivo ? ` · PERMISO TSA: ${record.permisoConsecutivo}` : ''
+      }`,
+      margin,
+      y,
+      contentW
+    );
     if (isInvernadero) {
       drawGridRow([
-        { label: 'SEDE', value: record.sedeId || '—', w: contentW * 0.25 },
-        { label: 'ÁREA', value: record.area || '—', w: contentW * 0.3 },
-        { label: 'FECHA DE INSPECCIÓN', value: formatDateDisplay(record.fechaInspeccion), w: contentW * 0.22 },
-        { label: 'BLOQUE', value: record.bloqueInvernadero || '—', w: contentW * 0.23 },
+        { label: 'PERMISO TSA', value: record.permisoConsecutivo || '—', w: contentW * 0.2 },
+        { label: 'SEDE', value: record.sedeId || '—', w: contentW * 0.19 },
+        { label: 'ÁREA', value: record.area || '—', w: contentW * 0.25 },
+        { label: 'FECHA INSPECCIÓN', value: formatDateDisplay(record.fechaInspeccion), w: contentW * 0.18 },
+        { label: 'BLOQUE', value: record.bloqueInvernadero || '—', w: contentW * 0.18 },
       ]);
     } else {
       drawGridRow([
-        { label: 'SEDE', value: record.sedeId || '—', w: contentW * 0.3 },
-        { label: 'ÁREA', value: record.area || '—', w: contentW * 0.4 },
-        { label: 'FECHA DE INSPECCIÓN', value: formatDateDisplay(record.fechaInspeccion), w: contentW * 0.3 },
+        { label: 'PERMISO TSA', value: record.permisoConsecutivo || '—', w: contentW * 0.24 },
+        { label: 'SEDE', value: record.sedeId || '—', w: contentW * 0.24 },
+        { label: 'ÁREA', value: record.area || '—', w: contentW * 0.3 },
+        { label: 'FECHA DE INSPECCIÓN', value: formatDateDisplay(record.fechaInspeccion), w: contentW * 0.22 },
       ]);
     }
 
@@ -1105,7 +1150,9 @@ export const permisoTsaPdfService = {
       doc.setFontSize(6.5);
       doc.setTextColor(...TEXT_MUTED);
       doc.text(
-        `MG Consultores S.A.S. · SG-SST · ${isInvernadero ? 'Invernaderos' : 'Sistemas de Acceso'} · Página ${p} de ${totalPages}`,
+        `MG Consultores S.A.S. · SG-SST · ${isInvernadero ? 'Invernaderos' : 'Sistemas de Acceso'}${
+          record.permisoConsecutivo ? ` · Permiso ${record.permisoConsecutivo}` : ''
+        } · Página ${p} de ${totalPages}`,
         pageW / 2,
         pageH - 5,
         { align: 'center' }

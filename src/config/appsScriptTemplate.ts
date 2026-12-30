@@ -808,6 +808,32 @@ function getAccidentalidadSpreadsheet_(customId) {
   throw new Error('No se encontró el archivo "Accidentalidad" en Google Drive. Indica su ID o URL en la configuración.');
 }
 
+function getMipeSpreadsheet_(customId) {
+  const id = String(customId || '').trim();
+  if (id) {
+    return SpreadsheetApp.openById(id);
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normalizeSheetName_(active.getName()).indexOf('mipe') !== -1) {
+    return active;
+  }
+  try {
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (f.getMimeType() === MimeType.GOOGLE_SHEETS && normalizeSheetName_(f.getName()).indexOf('mipe') !== -1) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  } catch (err) {}
+  const search = DriveApp.searchFiles("title contains 'MIPE' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  if (search.hasNext()) {
+    return SpreadsheetApp.openById(search.next().getId());
+  }
+  throw new Error('No se encontró el archivo "MIPE" en Google Drive. Indica su ID o URL en la configuración.');
+}
+
 function readAllAccidentalidadSheets_(ss) {
   const tz = ss.getSpreadsheetTimeZone();
   const sheets = ss.getSheets();
@@ -919,6 +945,19 @@ function doGet(e) {
         spreadsheetId: accSs.getId(),
         spreadsheetName: accSs.getName(),
         sheets: accSheets,
+        timestamp: new Date().toISOString(),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'getMipe') {
+      const mipeCustomId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+      const mipeSs = getMipeSpreadsheet_(mipeCustomId);
+      const mipeSheets = readAllAccidentalidadSheets_(mipeSs);
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: mipeSs.getId(),
+        spreadsheetName: mipeSs.getName(),
+        sheets: mipeSheets,
         timestamp: new Date().toISOString(),
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -3193,6 +3232,108 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
     const sheets = readAllAccidentalidadSheets_(ss);
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetName: ss.getName(),
+      sheets: sheets,
+      timestamp: new Date().toISOString(),
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      message: err.message || String(err),
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+`;
+
+export const MIPE_APPS_SCRIPT_CODE = `// ============================================================================
+// GOOGLE APPS SCRIPT - CONEXIÓN AUTOMÁTICA ARCHIVO "MIPE"
+// MG Consultores S.A.S. - Sistema SG-SST (Seguimiento Exámenes MIPE)
+// ============================================================================
+// Lee TODAS las hojas del archivo "MIPE" (Asperjadores, Bomberos, Supervisores, Jefes).
+// Publicar como Aplicación web: Ejecutar como "Yo", Acceso "Cualquier usuario".
+// ============================================================================
+
+const DRIVE_FOLDER_ID = '1LrtkMgzlxsTz9j_jX-bIATPK5CmF0DV7';
+const DEFAULT_MIPE_ID = ''; // Opcional: pega aquí el ID del archivo MIPE si está fuera de la carpeta
+
+function normMipe_(name) {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function getMipeSpreadsheet_(customId) {
+  const id = String(customId || DEFAULT_MIPE_ID || '').trim();
+  if (id) {
+    return SpreadsheetApp.openById(id);
+  }
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active && normMipe_(active.getName()).indexOf('mipe') !== -1) {
+    return active;
+  }
+  try {
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (f.getMimeType() === MimeType.GOOGLE_SHEETS && normMipe_(f.getName()).indexOf('mipe') !== -1) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  } catch (err) {}
+  const search = DriveApp.searchFiles("title contains 'MIPE' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  if (search.hasNext()) {
+    return SpreadsheetApp.openById(search.next().getId());
+  }
+  throw new Error('No se encontró el archivo "MIPE" en Google Drive. Indica su ID o URL en la configuración.');
+}
+
+function readAllMipeSheets_(ss) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheets = ss.getSheets();
+  const result = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 2 || lastCol < 2) continue;
+    const raw = sh.getRange(1, 1, lastRow, lastCol).getValues();
+    const rows = raw.map(function (row) {
+      return row.map(function (cell) {
+        if (cell instanceof Date) {
+          return Utilities.formatDate(cell, tz, 'dd/MM/yyyy');
+        }
+        return cell === null || cell === undefined ? '' : String(cell);
+      });
+    });
+    result.push({
+      sheetName: sh.getName(),
+      rows: rows,
+    });
+  }
+  return result;
+}
+
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getMipe';
+    const customId = (e && e.parameter && e.parameter.spreadsheetId) ? e.parameter.spreadsheetId : '';
+    const ss = getMipeSpreadsheet_(customId);
+    if (action === 'ping') {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        sheetNames: ss.getSheets().map(function (s) { return s.getName(); }),
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    const sheets = readAllMipeSheets_(ss);
     return ContentService.createTextOutput(JSON.stringify({
       success: true,
       spreadsheetId: ss.getId(),

@@ -16,6 +16,7 @@ import {
   ChecklistTSARespuesta,
   EvaluacionPosteInvernadero,
   InspeccionTSAChecklistRecord,
+  PermisoTSARecord,
   RespuestaTSA,
   TipoChecklistTSA,
 } from '../../types/alturas';
@@ -31,6 +32,7 @@ interface ChecklistTSAModalProps {
   tipoLista: TipoChecklistTSA;
   onClose: () => void;
   recordToEdit?: InspeccionTSAChecklistRecord | null;
+  linkedPermiso?: PermisoTSARecord | null;
   defaultSedeId?: string;
   onSaved: (record: InspeccionTSAChecklistRecord) => void;
   onPreviewPdf?: (pdf: GeneratedPdfResult) => void;
@@ -62,6 +64,7 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
   tipoLista,
   onClose,
   recordToEdit,
+  linkedPermiso,
   defaultSedeId,
   onSaved,
   onPreviewPdf,
@@ -77,7 +80,15 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
   const [allResponsables, setAllResponsables] = useState(() =>
     storageService.getEmergencyResponsablesBySede('TODAS')
   );
+  const [permisosList, setPermisosList] = useState<PermisoTSARecord[]>(() =>
+    storageService.getAlturasPermisosTSA()
+  );
+  const [allChecklists, setAllChecklists] = useState<InspeccionTSAChecklistRecord[]>(() =>
+    storageService.getAlturasChecklistsTSA()
+  );
 
+  const [permisoId, setPermisoId] = useState('');
+  const [permisoConsecutivo, setPermisoConsecutivo] = useState('');
   const [versionDocumento, setVersionDocumento] = useState('Versión 1');
   const [fechaDocumento, setFechaDocumento] = useState('dic-26');
   const [sedeId, setSedeId] = useState('');
@@ -100,6 +111,8 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
   useEffect(() => {
     const refreshResp = () => {
       setAllResponsables(storageService.getEmergencyResponsablesBySede('TODAS'));
+      setPermisosList(storageService.getAlturasPermisosTSA());
+      setAllChecklists(storageService.getAlturasChecklistsTSA());
     };
     refreshResp();
     window.addEventListener('mg-sst-data-change', refreshResp);
@@ -110,8 +123,12 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
     if (!isOpen) return;
     setErrorMsg(null);
     setAllResponsables(storageService.getEmergencyResponsablesBySede('TODAS'));
+    setPermisosList(storageService.getAlturasPermisosTSA());
+    setAllChecklists(storageService.getAlturasChecklistsTSA());
 
     if (recordToEdit) {
+      setPermisoId(recordToEdit.permisoId || '');
+      setPermisoConsecutivo(recordToEdit.permisoConsecutivo || '');
       setVersionDocumento(recordToEdit.versionDocumento || 'Versión 1');
       setFechaDocumento(recordToEdit.fechaDocumento || 'dic-26');
       setSedeId(recordToEdit.sedeId || '');
@@ -129,16 +146,19 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
       setObservacionesGenerales(recordToEdit.observacionesGenerales || '');
     } else {
       const initSede =
-        defaultSedeId && defaultSedeId !== 'TODAS'
+        linkedPermiso?.sedeId ||
+        (defaultSedeId && defaultSedeId !== 'TODAS'
           ? defaultSedeId
           : user?.siteId && user.siteId !== 'TODAS'
           ? user.siteId
-          : '';
+          : '');
+      setPermisoId(linkedPermiso?.id || '');
+      setPermisoConsecutivo(linkedPermiso?.consecutivo || '');
       setVersionDocumento('Versión 1');
       setFechaDocumento('dic-26');
       setSedeId(initSede);
-      setArea(isInvernadero ? 'Invernaderos' : '');
-      setFechaInspeccion(todayISO());
+      setArea(linkedPermiso?.area || (isInvernadero ? 'Invernaderos' : ''));
+      setFechaInspeccion(linkedPermiso?.fechaTrabajo || todayISO());
       setBloqueInvernadero('');
       setResponsableNombre('');
       setFirma('');
@@ -146,7 +166,56 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
       setEnOptimasCondiciones('');
       setObservacionesGenerales('');
     }
-  }, [isOpen, recordToEdit, tipoLista, isInvernadero, defaultSedeId, user]);
+  }, [isOpen, recordToEdit, linkedPermiso, tipoLista, isInvernadero, defaultSedeId, user]);
+
+  const sistemasAccesoDoneKeys = useMemo(() => {
+    const ids = new Set<string>();
+    const cons = new Set<string>();
+    allChecklists.forEach((c) => {
+      if (c.tipoLista !== 'sistemas_acceso') return;
+      if (c.permisoId) ids.add(c.permisoId);
+      if (c.permisoConsecutivo) cons.add(c.permisoConsecutivo);
+    });
+    return { ids, cons };
+  }, [allChecklists]);
+
+  const eligiblePermisos = useMemo(() => {
+    if (!isInvernadero) return permisosList;
+    return permisosList.filter((p) => {
+      if (recordToEdit?.permisoId && p.id === recordToEdit.permisoId) return true;
+      if (
+        recordToEdit?.permisoConsecutivo &&
+        p.consecutivo === recordToEdit.permisoConsecutivo
+      ) {
+        return true;
+      }
+      if (linkedPermiso?.id && p.id === linkedPermiso.id) return true;
+      return (
+        sistemasAccesoDoneKeys.ids.has(p.id) ||
+        sistemasAccesoDoneKeys.cons.has(p.consecutivo)
+      );
+    });
+  }, [isInvernadero, permisosList, sistemasAccesoDoneKeys, recordToEdit, linkedPermiso]);
+
+  const hasCurrentPermisoInList = useMemo(() => {
+    if (!permisoId && !permisoConsecutivo) return true;
+    return eligiblePermisos.some(
+      (p) => p.id === permisoId || (permisoConsecutivo && p.consecutivo === permisoConsecutivo)
+    );
+  }, [eligiblePermisos, permisoId, permisoConsecutivo]);
+
+  const handleSelectPermiso = (selectedId: string) => {
+    setPermisoId(selectedId);
+    const found = permisosList.find((p) => p.id === selectedId);
+    if (found) {
+      setPermisoConsecutivo(found.consecutivo || '');
+      if (found.sedeId) setSedeId(found.sedeId);
+      if (found.area && !area.trim()) setArea(found.area);
+      if (found.fechaTrabajo && !recordToEdit) setFechaInspeccion(found.fechaTrabajo);
+    } else {
+      setPermisoConsecutivo('');
+    }
+  };
 
   const responsablesForSede = useMemo(() => {
     const resolvedTarget = storageService.resolveEmergencySedeCode(sedeId || '').toUpperCase();
@@ -282,6 +351,8 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
     tipoLista,
     versionDocumento: versionDocumento.trim() || 'Versión 1',
     fechaDocumento: fechaDocumento.trim() || 'dic-26',
+    permisoId: permisoId || undefined,
+    permisoConsecutivo: permisoConsecutivo.trim() || undefined,
     sedeId: sedeId.trim(),
     area: area.trim(),
     fechaInspeccion,
@@ -299,6 +370,26 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permisoId && !permisoConsecutivo.trim()) {
+      setErrorMsg(
+        isInvernadero
+          ? 'Debes enlazar esta verificación a un Permiso TSA que ya cuente con la verificación de Sistemas de acceso.'
+          : 'Debes seleccionar el Permiso TSA (consecutivo) al que se enlaza esta verificación.'
+      );
+      return;
+    }
+    if (
+      isInvernadero &&
+      permisoId &&
+      !recordToEdit &&
+      !sistemasAccesoDoneKeys.ids.has(permisoId) &&
+      !sistemasAccesoDoneKeys.cons.has(permisoConsecutivo)
+    ) {
+      setErrorMsg(
+        'Primero debes completar la verificación de Sistemas de acceso para este Permiso TSA.'
+      );
+      return;
+    }
     if (!sedeId) {
       setErrorMsg('Selecciona la sede.');
       return;
@@ -352,7 +443,8 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
                 {isInvernadero ? 'Invernaderos' : 'Sistemas de acceso'}
               </h2>
               <p className="text-[11px] text-white/85 truncate">
-                Trabajo Seguro en Alturas (TSA) · Gestiones y Representaciones Chía S.A.S.
+                {isInvernadero ? 'Paso 3 de 3' : 'Paso 2 de 3'} · Trabajo Seguro en Alturas (TSA)
+                {permisoConsecutivo ? ` · Permiso: ${permisoConsecutivo}` : ''}
               </p>
             </div>
           </div>
@@ -379,6 +471,48 @@ export const ChecklistTSAModal: React.FC<ChecklistTSAModalProps> = ({
             <h3 className="text-xs font-black uppercase tracking-wider text-[#008C56] border-b border-slate-100 pb-2">
               1. Datos generales de la inspección
             </h3>
+
+            {/* Permiso TSA vinculado */}
+            <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
+              <label className={labelCls}>
+                Permiso TSA asociado (consecutivo) <span className="text-red-600">*</span>
+              </label>
+              <select
+                required
+                value={permisoId}
+                onChange={(e) => handleSelectPermiso(e.target.value)}
+                disabled={Boolean(linkedPermiso && !recordToEdit)}
+                className={`${inputCls} disabled:bg-slate-100 disabled:text-slate-700 font-semibold`}
+              >
+                <option value="">
+                  {isInvernadero
+                    ? eligiblePermisos.length === 0
+                      ? 'No hay permisos con Sistemas de acceso verificado...'
+                      : 'Selecciona el Permiso TSA verificado...'
+                    : permisosList.length === 0
+                    ? 'Primero genera un Permiso TSA...'
+                    : 'Selecciona el Permiso TSA...'}
+                </option>
+                {!hasCurrentPermisoInList && permisoConsecutivo && (
+                  <option value={permisoId || ''}>{permisoConsecutivo}</option>
+                )}
+                {eligiblePermisos.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.consecutivo} · {p.sedeId || 'Sin sede'} · {p.lugarExacto || p.area || 'Sin lugar'} ({p.fechaTrabajo})
+                  </option>
+                ))}
+              </select>
+              {isInvernadero && eligiblePermisos.length === 0 && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  Para registrar la lista de Invernaderos, primero debe existir un Permiso TSA con la verificación de Sistemas de acceso completada.
+                </p>
+              )}
+              {!isInvernadero && permisosList.length === 0 && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  Primero crea el Permiso TSA para generar el consecutivo que enlazará las verificaciones.
+                </p>
+              )}
+            </div>
 
             <div
               className={`grid grid-cols-1 gap-3 ${

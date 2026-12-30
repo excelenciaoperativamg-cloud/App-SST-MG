@@ -19,13 +19,15 @@ import {
   FileSpreadsheet,
   ShieldCheck,
   AlertTriangle,
+  Link2,
+  Waves,
 } from 'lucide-react';
 import { MGLogo } from '../common/MGLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
 
 type EmergencySectionKey = 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
-type AlturasSectionKey = 'hv_escaleras' | 'permiso_tsa';
+type AlturasSectionKey = 'hv_escaleras' | 'hv_arnes' | 'hv_eslinga' | 'permiso_tsa';
 type PersonalSectionKey = 'epp' | 'condiciones_inseguras';
 
 interface SidebarProps {
@@ -422,7 +424,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div className="text-left min-w-0">
                         <div className="leading-tight">Alturas</div>
                         <div className="text-[11px] opacity-90 font-normal truncate">
-                          HV Escaleras · Permiso TSA
+                          Escaleras · Arnés · Eslinga · TSA
                         </div>
                       </div>
                     </div>
@@ -481,6 +483,88 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                       )}
 
+                      {canViewAlturasHv && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onSelectAlturasSection) {
+                              onSelectAlturasSection('hv_arnes');
+                            } else {
+                              onNavigate('alturas');
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'hv_arnes'
+                              ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                              : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Shield
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                activeView === 'alturas' &&
+                                activeAlturasSection === 'hv_arnes'
+                                  ? 'text-white'
+                                  : 'text-sky-300'
+                              }`}
+                            />
+                            <span className="truncate">HV Arnés</span>
+                          </div>
+                          <span
+                            className={`text-[10px] shrink-0 whitespace-nowrap ${
+                              activeView === 'alturas' &&
+                              activeAlturasSection === 'hv_arnes'
+                                ? 'text-white/90 font-semibold'
+                                : 'text-emerald-300 font-semibold'
+                            }`}
+                          >
+                            Activo
+                          </span>
+                        </button>
+                      )}
+
+                      {canViewAlturasHv && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onSelectAlturasSection) {
+                              onSelectAlturasSection('hv_eslinga');
+                            } else {
+                              onNavigate('alturas');
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-all cursor-pointer ${
+                            activeView === 'alturas' &&
+                            activeAlturasSection === 'hv_eslinga'
+                              ? 'bg-[#E60000] text-white font-bold shadow-md ring-1 ring-red-400/50'
+                              : 'text-slate-200 bg-white/5 hover:bg-white/15 font-medium'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Link2
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                activeView === 'alturas' &&
+                                activeAlturasSection === 'hv_eslinga'
+                                  ? 'text-white'
+                                  : 'text-sky-300'
+                              }`}
+                            />
+                            <span className="truncate">HV Eslinga</span>
+                          </div>
+                          <span
+                            className={`text-[10px] shrink-0 whitespace-nowrap ${
+                              activeView === 'alturas' &&
+                              activeAlturasSection === 'hv_eslinga'
+                                ? 'text-white/90 font-semibold'
+                                : 'text-emerald-300 font-semibold'
+                            }`}
+                          >
+                            Activo
+                          </span>
+                        </button>
+                      )}
+
                       {canViewAlturasTsa && (
                         <button
                           type="button"
@@ -526,6 +610,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               )}
 
+              {/* Reservorio - Permiso Trabajo Seguro en Reservorio */}
+              {canViewModule('reservorio') && (
+                <button
+                  onClick={() => onNavigate('reservorio')}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
+                    activeView === 'reservorio'
+                      ? 'bg-[#E60000] text-white shadow-lg ring-2 ring-red-400/50'
+                      : 'text-white bg-white/10 hover:bg-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Waves className="h-4 w-4 text-cyan-300 flex-shrink-0" />
+                    <div className="text-left min-w-0">
+                      <div className="leading-tight">Reservorio</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">
+                        Permiso de Trabajo Seguro
+                      </div>
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap">
+                    Activo
+                  </span>
+                </button>
+              )}
+
               {/* MIPE - Manejo Integrado de Plagas y Enfermedades */}
               {canViewModule('mipe') && (
                 <button
@@ -540,15 +649,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <Sprout className="h-4 w-4 text-lime-300 flex-shrink-0" />
                     <div className="text-left min-w-0">
                       <div className="leading-tight">MIPE</div>
-                      <div className="text-[11px] opacity-90 font-normal truncate">Plagas y Enfermedades</div>
+                      <div className="text-[11px] opacity-90 font-normal truncate">Seguimiento Exámenes MIPE</div>
                     </div>
                   </div>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
-                    activeView === 'mipe'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                  }`}>
-                    En construcción
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold shrink-0 whitespace-nowrap">
+                    Activo
                   </span>
                 </button>
               )}

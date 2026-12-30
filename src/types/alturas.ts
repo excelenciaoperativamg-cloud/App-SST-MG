@@ -870,6 +870,10 @@ export interface InspeccionTSAChecklistRecord {
   versionDocumento: string;
   fechaDocumento: string;
 
+  // Enlace con Permiso TSA
+  permisoId?: string;
+  permisoConsecutivo?: string;
+
   // Ubicación y contexto
   sedeId: string;
   area: string;
@@ -906,5 +910,249 @@ export interface InspeccionTSAChecklistRecord {
   updatedAt: string;
   createdBy: string;
 }
+
+// ============================================================
+// MÓDULO ALTURAS — HOJA DE VIDA DE EPCC (ARNÉS Y ESLINGA)
+// (Basado en Resolución 4272 de 2021 — Trabajo en Alturas)
+// Omitiendo logo, empresa y bloque código/versión/fecha del formato origen
+// ============================================================
+
+export type TipoEPCCAlturas = 'arnes' | 'eslinga';
+
+export type EstadoActualEPCC = 'EN_SERVICIO' | 'EN_CUARENTENA' | 'RETIRADO' | '';
+
+export interface EPCCCriterioInspeccionDef {
+  componente: string;
+  aspecto: string;
+}
+
+export const ARNES_NORMAS_FABRICACION: string[] = [
+  'ANSI Z359.11',
+  'ANSI Z359.12',
+  'CSA Z259.12',
+  'NTC 2037',
+  'EN 361',
+];
+
+export const ESLINGA_NORMAS_FABRICACION: string[] = [
+  'ANSI Z359.3 (eslinga)',
+  'ANSI Z359.12',
+  'CSA Z259.12',
+  'EN 362 (ganchos)',
+  'ANSI Z359.13',
+];
+
+export const ARNES_CRITERIOS_INSPECCION: EPCCCriterioInspeccionDef[] = [
+  {
+    componente: 'Reatas / cintas',
+    aspecto:
+      'Cortes, deshilachados, abrasión, quemaduras, salpicaduras químicas o de pintura, decoloración, rigidez, fibras expuestas.',
+  },
+  {
+    componente: 'Costuras',
+    aspecto:
+      'Hilos rotos, sueltos o cortados; costuras de seguridad o indicadores de impacto activados.',
+  },
+  {
+    componente: 'Argollas en D',
+    aspecto:
+      'Deformación, fisuras, corrosión, bordes filosos, desgaste o movimiento anormal en su sitio.',
+  },
+  {
+    componente: 'Hebillas y ajustadores',
+    aspecto:
+      'Funcionamiento correcto, deformación, corrosión, dientes o barras dobladas, cierre seguro.',
+  },
+  {
+    componente: 'Almohadilla dorsal y pasadores',
+    aspecto:
+      'Fisuras, roturas, piezas faltantes; guías y presillas completas.',
+  },
+  {
+    componente: 'Etiquetas',
+    aspecto:
+      'Presentes y legibles: modelo, lote, serie, fecha, norma y capacidad.',
+  },
+  {
+    componente: 'Indicador de caída',
+    aspecto:
+      'Si el arnés detuvo una caída o el indicador está activado: retirar de servicio de inmediato.',
+  },
+];
+
+export const ESLINGA_CRITERIOS_INSPECCION: EPCCCriterioInspeccionDef[] = [
+  {
+    componente: 'Reata',
+    aspecto:
+      'Cortes, deshilachados, abrasión, quemaduras, salpicaduras químicas o de pintura, decoloración, rigidez, nudos o fibras expuestas.',
+  },
+  {
+    componente: 'Costuras',
+    aspecto:
+      'Hilos rotos, sueltos, cortados o desgastados en los extremos y ojales.',
+  },
+  {
+    componente: 'Ganchos',
+    aspecto:
+      'Deformación, fisuras, corrosión, bordes filosos; seguro doble y cierre automático funcionando (la compuerta debe cerrar y trabar sola).',
+  },
+  {
+    componente: 'Hebilla de ajuste',
+    aspecto:
+      'Deformación, corrosión, desgaste; debe deslizar y trabar la reata correctamente sin que se suelte.',
+  },
+  {
+    componente: 'Ojales / terminales',
+    aspecto:
+      'Protectores completos, sin desgaste en el punto de unión con los ganchos.',
+  },
+  {
+    componente: 'Etiquetas',
+    aspecto:
+      'Presentes y legibles: modelo, lote, serie, fecha, longitud y norma.',
+  },
+  {
+    componente: 'Uso indebido',
+    aspecto:
+      'Si la eslinga soportó una caída o una carga de impacto: retirar de servicio de inmediato.',
+  },
+];
+
+export interface EPCCInspeccionPeriodicaRow {
+  id: string;
+  fecha: string;
+  tipo: 'P' | 'E' | ''; // P = Periódica, E = Extraordinaria
+  resultado: 'C' | 'NC' | ''; // C = Cumple, NC = No cumple
+  hallazgos: string;
+  inspector: string;
+  firma: string;
+}
+
+export interface EPCCLimpiezaMantenimientoRow {
+  id: string;
+  fecha: string;
+  actividad: string;
+  descripcion: string;
+  responsable: string;
+  firma: string;
+}
+
+export interface EPCCNovedadEventoRow {
+  id: string;
+  fecha: string;
+  novedad: string;
+  accionTomada: string;
+  actaBajaNo: string;
+  responsable: string;
+}
+
+export interface EPCCControlCambioRow {
+  id: string;
+  version: string;
+  fecha: string;
+  descripcion: string;
+}
+
+export interface EpccHojaVidaRecord {
+  id: string;
+  tipoEquipo: TipoEPCCAlturas;
+
+  // 1. Identificación del equipo
+  empresa: string;
+  sedeId: string;
+  centroTrabajo: string;
+  tipoEpcc: string;
+  codigoInterno: string;
+  marcaFabricante: string;
+  referenciaModelo: string;
+  descripcionComercial: string;
+  tallaOLongitud: string; // Talla (Arnés) o Longitud / Size (Eslinga)
+  lote: string;
+  noSerie: string;
+  fechaFabricacion: string;
+  cantidad: string;
+  proveedor: string;
+  facturaRemision: string;
+  fechaAdquisicion: string;
+  fechaPuestaServicio: string;
+  vidaUtil: string;
+  fechaEstimadaRetiro: string;
+  certificadoConformidad: 'SI' | 'NO' | '';
+  certificadoDetalle: string;
+  fichaTecnicaManual: 'SI' | 'NO' | '';
+  fichaTecnicaDetalle: string;
+
+  // 2. Registro fotográfico
+  fotoEquipo?: string; // Vista frontal/posterior (Arnés) o Imagen de referencia (Eslinga)
+  fotoEtiqueta?: string; // Etiqueta de identificación del fabricante
+
+  // 3. Características técnicas (ficha técnica del fabricante)
+  // Campos compartidos
+  capacidadCarga: string;
+  reata: string;
+  costuras: string;
+  normasFabricacion: string[];
+
+  // Campos Arnés
+  tipoArnes?: string;
+  argollaDorsal?: string;
+  argollaEsternal?: string;
+  argollasCadera?: string;
+  argollasD?: string;
+  hebillasConexion?: string;
+  indicadorImpacto?: string;
+  tallaAjuste?: string;
+  usoPrevisto?: string;
+
+  // Campos Eslinga
+  tipoEslinga?: string;
+  funcion?: string;
+  conexionArnes?: string;
+  longitudTecnica?: string;
+  ganchos?: string;
+  hebillaAjuste?: string;
+  restriccionUso?: string;
+
+  // 5. Registro de inspecciones periódicas
+  inspeccionesPeriodicas: EPCCInspeccionPeriodicaRow[];
+
+  // 6. Limpieza, mantenimiento y almacenamiento
+  limpiezaMantenimiento: EPCCLimpiezaMantenimientoRow[];
+
+  // 7. Novedades, eventos y retiro de servicio
+  novedadesEventos: EPCCNovedadEventoRow[];
+  estadoActual: EstadoActualEPCC;
+  observacionesRetiro: string;
+
+  // 8. Control de elaboración y aprobación
+  elaboroNombre?: string;
+  elaboroCargo?: string;
+  revisoNombre?: string;
+  revisoCargo?: string;
+  aproboNombre?: string;
+  aproboCargo?: string;
+  controlCambios?: EPCCControlCambioRow[];
+
+  // Auditoría
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
+export const getUltimaInspeccionEPCC = (
+  hv: EpccHojaVidaRecord
+): EPCCInspeccionPeriodicaRow | null => {
+  const valid = (hv.inspeccionesPeriodicas || []).filter(
+    (r) => r.fecha || r.resultado || r.inspector || r.hallazgos
+  );
+  if (valid.length === 0) return null;
+  const sorted = [...valid].sort((a, b) => {
+    const ta = a.fecha ? Date.parse(a.fecha) : 0;
+    const tb = b.fecha ? Date.parse(b.fecha) : 0;
+    return tb - ta;
+  });
+  return sorted[0];
+};
+
 
 

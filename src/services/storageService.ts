@@ -40,7 +40,13 @@ import {
   PermisoTSARecord,
   InspeccionTSAChecklistRecord,
   TipoChecklistTSA,
+  EpccHojaVidaRecord,
+  TipoEPCCAlturas,
 } from '../types/alturas';
+import {
+  ReservorioPermisoRecord,
+  computeReservorioEstado,
+} from '../types/reservorio';
 import {
   CondicionInseguraRecord,
   DEFAULT_CONDICIONES_AREAS,
@@ -92,6 +98,8 @@ const KEYS = {
   ALTURAS_INSPECCIONES_ESCALERA: 'mg_sst_alturas_inspecciones_escalera_v1',
   ALTURAS_PERMISOS_TSA: 'mg_sst_alturas_permisos_tsa_v1',
   ALTURAS_CHECKLISTS_TSA: 'mg_sst_alturas_checklists_tsa_v1',
+  ALTURAS_HV_EPCC: 'mg_sst_alturas_hv_epcc_v1',
+  RESERVORIO_PERMISOS: 'mg_sst_reservorio_permisos_v1',
   CONDICIONES_INSEGURAS: 'mg_sst_condiciones_inseguras_v1',
   CONDICIONES_AREAS: 'mg_sst_condiciones_areas_v1',
   FORM_PERMISSIONS: 'mg_sst_form_permissions_v2',
@@ -3009,6 +3017,23 @@ export const storageService = {
     }
   },
 
+  getNextPermisoTSAConsecutivo(): string {
+    const existing = this.getAlturasPermisosTSA();
+    const year = new Date().getFullYear();
+    const prefix = `TSA-${year}-`;
+    let maxNum = 0;
+    existing.forEach((p) => {
+      const m = String(p.consecutivo || '')
+        .trim()
+        .match(new RegExp(`^TSA-${year}-(\\d+)$`, 'i'));
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    });
+    return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+  },
+
   saveAlturasPermisoTSA(
     item: PermisoTSARecord,
     auditUser: { email: string; name: string }
@@ -3016,8 +3041,11 @@ export const storageService = {
     const list = this.getAlturasPermisosTSA();
     const index = list.findIndex((x) => x.id === item.id);
     const now = new Date().toISOString();
+    const consecutivo =
+      String(item.consecutivo || '').trim() || this.getNextPermisoTSAConsecutivo();
     const toSave: PermisoTSARecord = {
       ...item,
+      consecutivo,
       updatedAt: now,
       createdAt: item.createdAt || now,
     };
@@ -3145,6 +3173,182 @@ export const storageService = {
       moduleLabel,
       target.identificadorEquipo || target.bloqueInvernadero || id,
       `Eliminación de verificación ${id}`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- ALTURAS: HV EPCC (ARNÉS Y ESLINGA) ----------------
+
+  getAlturasHVEpcc(
+    tipoEquipo?: TipoEPCCAlturas,
+    sedeId?: string
+  ): EpccHojaVidaRecord[] {
+    try {
+      const stored = localStorage.getItem(KEYS.ALTURAS_HV_EPCC);
+      const list: EpccHojaVidaRecord[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter((item) => {
+        if (tipoEquipo && item.tipoEquipo !== tipoEquipo) return false;
+        if (sedeId && sedeId !== 'TODAS') {
+          const target = sedeId.trim().toUpperCase();
+          return (
+            String(item.sedeId || '').trim().toUpperCase() === target ||
+            String(item.centroTrabajo || '').trim().toUpperCase().includes(target)
+          );
+        }
+        return true;
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  saveAlturasHVEpcc(
+    item: EpccHojaVidaRecord,
+    auditUser: { email: string; name: string }
+  ): EpccHojaVidaRecord {
+    const list = this.getAlturasHVEpcc();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const toSave: EpccHojaVidaRecord = {
+      ...item,
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+    this.safeSetItem(KEYS.ALTURAS_HV_EPCC, JSON.stringify(updated));
+    const moduleLabel =
+      toSave.tipoEquipo === 'arnes' ? 'Alturas - HV Arnés' : 'Alturas - HV Eslinga';
+    const refLabel = toSave.codigoInterno || toSave.noSerie || toSave.id;
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      moduleLabel,
+      refLabel,
+      `${index === -1 ? 'Registro' : 'Actualización'} de HV ${
+        toSave.tipoEquipo === 'arnes' ? 'Arnés' : 'Eslinga'
+      } ${refLabel}`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteAlturasHVEpcc(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getAlturasHVEpcc();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.ALTURAS_HV_EPCC, JSON.stringify(filtered));
+    const moduleLabel =
+      target.tipoEquipo === 'arnes' ? 'Alturas - HV Arnés' : 'Alturas - HV Eslinga';
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      moduleLabel,
+      target.codigoInterno || target.noSerie || id,
+      `Eliminación de HV ${target.tipoEquipo === 'arnes' ? 'Arnés' : 'Eslinga'} ${
+        target.codigoInterno || id
+      }`
+    );
+    this.notify();
+    return true;
+  },
+
+  // ---------------- RESERVORIO: PERMISOS DE TRABAJO SEGURO ----------------
+
+  getNextReservorioConsecutivo(): string {
+    const year = new Date().getFullYear();
+    const prefix = `RES-${year}-`;
+    const list = this.getReservorioPermisos();
+    let maxNum = 0;
+    list.forEach((p) => {
+      const c = String(p.consecutivo || '').trim();
+      if (c.startsWith(prefix)) {
+        const num = parseInt(c.slice(prefix.length), 10);
+        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+      }
+    });
+    return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+  },
+
+  getReservorioPermisos(sedeId?: string): ReservorioPermisoRecord[] {
+    try {
+      const stored = localStorage.getItem(KEYS.RESERVORIO_PERMISOS);
+      const list: ReservorioPermisoRecord[] = stored ? JSON.parse(stored) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter((item) => {
+        if (sedeId && sedeId !== 'TODAS') {
+          const target = sedeId.trim().toUpperCase();
+          return (
+            String(item.sedeId || '').trim().toUpperCase() === target ||
+            String(item.ubicacion || '').trim().toUpperCase().includes(target)
+          );
+        }
+        return true;
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  saveReservorioPermiso(
+    item: ReservorioPermisoRecord,
+    auditUser: { email: string; name: string }
+  ): ReservorioPermisoRecord {
+    const list = this.getReservorioPermisos();
+    const index = list.findIndex((x) => x.id === item.id);
+    const now = new Date().toISOString();
+    const consecutivo =
+      String(item.consecutivo || '').trim() || this.getNextReservorioConsecutivo();
+    const toSave: ReservorioPermisoRecord = {
+      ...item,
+      consecutivo,
+      estado: computeReservorioEstado(item),
+      updatedAt: now,
+      createdAt: item.createdAt || now,
+    };
+    const updated =
+      index === -1
+        ? [toSave, ...list]
+        : list.map((x, idx) => (idx === index ? toSave : x));
+    this.safeSetItem(KEYS.RESERVORIO_PERMISOS, JSON.stringify(updated));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      index === -1 ? 'CREAR' : 'EDITAR',
+      'Reservorio - Permiso de Trabajo Seguro',
+      consecutivo,
+      `${index === -1 ? 'Registro' : 'Actualización'} de permiso ${consecutivo}`
+    );
+    this.notify();
+    return toSave;
+  },
+
+  deleteReservorioPermiso(
+    id: string,
+    auditUser: { email: string; name: string }
+  ): boolean {
+    const list = this.getReservorioPermisos();
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    const filtered = list.filter((x) => x.id !== id);
+    this.safeSetItem(KEYS.RESERVORIO_PERMISOS, JSON.stringify(filtered));
+    auditService.log(
+      auditUser.email,
+      auditUser.name,
+      'EDITAR',
+      'Reservorio - Permiso de Trabajo Seguro',
+      target.consecutivo || id,
+      `Eliminación de permiso ${target.consecutivo || id}`
     );
     this.notify();
     return true;

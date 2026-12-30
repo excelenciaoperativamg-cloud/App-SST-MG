@@ -100,9 +100,7 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
   const [foto3, setFoto3] = useState('');
 
   // 2. Ubicación
-  const [nombreEmpresa, setNombreEmpresa] = useState(
-    'GESTIONES Y REPRESENTACIONES CHÍA SAS'
-  );
+  const [nombreEmpresa, setNombreEmpresa] = useState('');
   const [sedeId, setSedeId] = useState('');
   const [centroTrabajo, setCentroTrabajo] = useState('');
   const [ubicacionFisica, setUbicacionFisica] = useState('');
@@ -155,7 +153,11 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
       setFoto2(recordToEdit.foto2 || '');
       setFoto3(recordToEdit.foto3 || '');
       setNombreEmpresa(
-        recordToEdit.nombreEmpresa || 'GESTIONES Y REPRESENTACIONES CHÍA SAS'
+        /gesti[oó]n(?:es)?\s+y\s+representaciones\s+ch[ií]a/i.test(
+          recordToEdit.nombreEmpresa || ''
+        )
+          ? ''
+          : recordToEdit.nombreEmpresa || ''
       );
       setSedeId(recordToEdit.sedeId || '');
       setCentroTrabajo(recordToEdit.centroTrabajo || '');
@@ -199,7 +201,7 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
       setFoto1('');
       setFoto2('');
       setFoto3('');
-      setNombreEmpresa('GESTIONES Y REPRESENTACIONES CHÍA SAS');
+      setNombreEmpresa('');
       setSedeId(initSede);
       setCentroTrabajo(matchedSede ? `${matchedSede.codigo} - ${matchedSede.nombre}` : '');
       setUbicacionFisica('');
@@ -363,14 +365,14 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
     onClose();
   };
 
-  const handlePreviewCurrent = () => {
+  const handlePreviewCurrent = async () => {
     if (!identificador.trim()) {
       setErrorMsg(
         'Ingresa al menos el "Identificador" para generar la vista previa PDF.'
       );
       return;
     }
-    const pdf = hvEscalerasPdfService.generatePdf(buildPayload());
+    const pdf = await hvEscalerasPdfService.generatePdf(buildPayload());
     if (onPreviewPdf) {
       onPreviewPdf(pdf);
     } else {
@@ -581,7 +583,7 @@ export const HVEscaleraModal: React.FC<HVEscaleraModalProps> = ({
                   type="text"
                   value={nombreEmpresa}
                   onChange={(e) => setNombreEmpresa(e.target.value)}
-                  placeholder="Gestiones y Representaciones Chía SAS"
+                  placeholder="Nombre de la empresa"
                   className={inputCls}
                 />
               </div>

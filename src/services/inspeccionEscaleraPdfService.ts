@@ -10,7 +10,7 @@ const BORDER_COLOR: [number, number, number] = [30, 30, 30];
 const TEXT_DARK: [number, number, number] = [15, 23, 42];
 const TEXT_MUTED: [number, number, number] = [51, 65, 85];
 
-const GHT_LOGO_URL = '/assets/alturas/ght_logo.png';
+const MG_LOGO_URL = '/assets/aistudio/logo_639f00ab.png';
 const LADDER_EXT_URL = '/assets/alturas/escalera_extension.png';
 
 const imgCache: Record<string, string> = {};
@@ -81,7 +81,7 @@ export const inspeccionEscaleraPdfService = {
     record: EscaleraInspeccionFormato
   ): Promise<GeneratedPdfResult> {
     const [logoDataUrl, ladderDataUrl] = await Promise.all([
-      loadPublicImageAsDataUrl(GHT_LOGO_URL),
+      loadPublicImageAsDataUrl(MG_LOGO_URL),
       loadPublicImageAsDataUrl(LADDER_EXT_URL),
     ]);
 
@@ -117,7 +117,7 @@ export const inspeccionEscaleraPdfService = {
     doc.setFontSize(8.2);
     doc.setTextColor(...TEXT_DARK);
     doc.text(
-      'GESTIONES Y REPRESENTACIONES CHÍA S.A.S',
+      'SISTEMA DE GESTIÓN DE SEGURIDAD Y SALUD EN EL TRABAJO',
       marginX + logoW + 3,
       y + 7.2
     );

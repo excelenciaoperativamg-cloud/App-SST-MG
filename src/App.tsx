@@ -13,6 +13,7 @@ import { SSTModuleView } from './components/forms/SSTModuleView';
 import { PESVModuleView } from './components/pesv/PESVModuleView';
 import { PESVPublicView } from './components/pesv/PESVPublicView';
 import { ModuleWorkspaceView } from './components/modules/ModuleWorkspaceView';
+import { ReservorioModuleView } from './components/reservorio/ReservorioModuleView';
 import { Lock, Shield, ArrowRight } from 'lucide-react';
 import { googleDriveService } from './services/googleDriveService';
 import { offlineSyncService } from './services/offlineSyncService';
@@ -32,7 +33,7 @@ function InactiveModuleNotice({ onGoToEPP }: { onGoToEPP: () => void }) {
         Este módulo y formulario se encuentran inactivos
       </h2>
       <p className="text-xs text-slate-500 mt-2 max-w-lg mx-auto leading-relaxed">
-        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Plan Emergencias</strong>, <strong>PESV (Movilidad Segura)</strong>, <strong>Alturas</strong> y <strong>MIPE</strong>. Los demás módulos se habilitarán progresivamente.
+        Siguiendo las directrices operativas del proyecto SST de MG Consultores, actualmente se encuentran habilitados <strong>Dashboard SST</strong>, <strong>Personal (Entrega Epp´s MG)</strong>, <strong>Plan Emergencias</strong>, <strong>PESV (Movilidad Segura)</strong>, <strong>Alturas</strong>, <strong>Reservorio</strong> y <strong>MIPE</strong>. Los demás módulos se habilitarán progresivamente.
       </p>
       <div className="mt-6 flex items-center justify-center gap-3">
         <button
@@ -69,7 +70,7 @@ const ORDERED_MODULE_ROUTES: Array<{
   view: string;
   personal?: 'epp' | 'condiciones_inseguras';
   emergency?: 'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion';
-  alturas?: 'hv_escaleras' | 'permiso_tsa';
+  alturas?: 'hv_escaleras' | 'hv_arnes' | 'hv_eslinga' | 'permiso_tsa';
 }> = [
   { key: 'dashboard_sst', view: 'dashboard_sst' },
   { key: 'epp', view: 'epp_delivery', personal: 'epp' },
@@ -81,6 +82,7 @@ const ORDERED_MODULE_ROUTES: Array<{
   { key: 'pesv', view: 'pesv' },
   { key: 'alturas_hv', view: 'alturas', alturas: 'hv_escaleras' },
   { key: 'alturas_permiso_tsa', view: 'alturas', alturas: 'permiso_tsa' },
+  { key: 'reservorio', view: 'reservorio' },
   { key: 'mipe', view: 'mipe' },
 ];
 
@@ -92,7 +94,7 @@ function MainApp() {
   const [activeView, setActiveView] = useState('dashboard_sst');
   const [activeEmergencySection, setActiveEmergencySection] = useState<'inspecciones' | 'brigada' | 'coe' | 'lideres_evacuacion'>('inspecciones');
   const [activeEmergencySubMenuId, setActiveEmergencySubMenuId] = useState('sub-em-9');
-  const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras' | 'permiso_tsa'>('hv_escaleras');
+  const [activeAlturasSection, setActiveAlturasSection] = useState<'hv_escaleras' | 'hv_arnes' | 'hv_eslinga' | 'permiso_tsa'>('hv_escaleras');
   const [activePersonalSection, setActivePersonalSection] = useState<'epp' | 'condiciones_inseguras'>('epp');
 
   // Determine the permission key corresponding to the currently active view/section
@@ -111,6 +113,7 @@ function MainApp() {
     if (activeView === 'alturas') {
       return activeAlturasSection === 'permiso_tsa' ? 'alturas_permiso_tsa' : 'alturas_hv';
     }
+    if (activeView === 'reservorio') return 'reservorio';
     if (activeView === 'mipe') return 'mipe';
     return null;
   }, [activeView, activePersonalSection, activeEmergencySection, activeAlturasSection]);
@@ -215,7 +218,7 @@ function MainApp() {
     setSidebarOpen(false);
   };
 
-  const handleSelectAlturasSection = (section: 'hv_escaleras' | 'permiso_tsa') => {
+  const handleSelectAlturasSection = (section: 'hv_escaleras' | 'hv_arnes' | 'hv_eslinga' | 'permiso_tsa') => {
     setActiveView('alturas');
     setActiveAlturasSection(section);
     setSidebarOpen(false);
@@ -267,6 +270,7 @@ function MainApp() {
                     if (view === 'epp_delivery' && !canViewModule('epp')) return;
                     if (view === 'pesv' && !canViewModule('pesv')) return;
                     if (view === 'alturas' && !canViewModule('alturas_hv') && !canViewModule('alturas_permiso_tsa')) return;
+                    if (view === 'reservorio' && !canViewModule('reservorio')) return;
                     if (view === 'mipe' && !canViewModule('mipe')) return;
                     setActiveView(view);
                     if (view === 'emergencias') {
@@ -323,6 +327,13 @@ function MainApp() {
                     setActiveEmergencySubMenuId(subMenuId);
                   }}
                 />
+              ) : (
+                <NoAccessNotice />
+              ))}
+
+            {activeView === 'reservorio' &&
+              (canViewModule('reservorio') ? (
+                <ReservorioModuleView />
               ) : (
                 <NoAccessNotice />
               ))}
