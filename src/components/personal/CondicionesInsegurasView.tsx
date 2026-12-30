@@ -12,10 +12,12 @@ import {
   Trash2,
   X,
   Image as ImageIcon,
-  PenTool,
   Cloud,
   CloudOff,
   Calendar,
+  Mail,
+  Send,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSST } from '../../context/SSTContext';
@@ -27,6 +29,7 @@ import {
   condicionToSheetRowValues,
   getIsoWeekNumber,
   getLocalTodayIso,
+  isCondicionNotificada,
   normalizeTextKey,
 } from '../../types/condicionesInseguras';
 import { storageService } from '../../services/storageService';
@@ -47,6 +50,10 @@ export const CondicionesInsegurasView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [recordToEdit, setRecordToEdit] = useState<CondicionInseguraRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CondicionInseguraRecord | null>(null);
+  const [notifyTarget, setNotifyTarget] = useState<CondicionInseguraRecord | null>(null);
+  const [notifyEmails, setNotifyEmails] = useState('');
+  const [sendingNotif, setSendingNotif] = useState(false);
+  const [notifyError, setNotifyError] = useState('');
   const [zoomImage, setZoomImage] = useState<{ src: string; title: string } | null>(null);
 
   const [syncing, setSyncing] = useState(false);
@@ -123,6 +130,7 @@ export const CondicionesInsegurasView: React.FC = () => {
         normalizeTextKey(r.idReporte).includes(q) ||
         normalizeTextKey(r.nombre).includes(q) ||
         normalizeTextKey(r.cargo).includes(q) ||
+        normalizeTextKey(r.area).includes(q) ||
         normalizeTextKey(r.lugar).includes(q) ||
         normalizeTextKey(r.descripcion).includes(q) ||
         normalizeTextKey(r.loObservoEn).includes(q)
@@ -172,6 +180,41 @@ export const CondicionesInsegurasView: React.FC = () => {
     });
   };
 
+  const handleOpenNotify = (rec: CondicionInseguraRecord) => {
+    setNotifyEmails(googleDriveService.getCondicionesNotifyEmails());
+    setNotifyError('');
+    setNotifyTarget(rec);
+  };
+
+  const handleConfirmNotify = async () => {
+    if (!notifyTarget) return;
+    if (!notifyEmails.trim()) {
+      setNotifyError('Ingresa al menos un correo destinatario.');
+      return;
+    }
+    setSendingNotif(true);
+    setNotifyError('');
+    try {
+      const res = await googleDriveService.sendCondicionInseguraNotification(
+        notifyTarget,
+        notifyEmails.trim()
+      );
+      if (res.success) {
+        storageService.saveCondicionInsegura({
+          ...notifyTarget,
+          notificado: 'Si',
+        });
+        loadLocal();
+        setNotifyTarget(null);
+        setFeedback({ type: 'success', text: res.message });
+      } else {
+        setNotifyError(res.message);
+      }
+    } finally {
+      setSendingNotif(false);
+    }
+  };
+
   const handleExportExcel = () => {
     const rows = filteredRecords.map((rec) => {
       const vals = condicionToSheetRowValues(rec);
@@ -179,7 +222,10 @@ export const CondicionesInsegurasView: React.FC = () => {
       const cleanVals: Record<string, string> = {};
       CONDICIONES_INSEGURAS_HEADERS.forEach((h) => {
         const v = vals[h] || '';
-        if ((h === 'Foto' || h === 'Firma') && v.startsWith('data:image')) {
+        if (
+          (h === 'Foto' || h === 'Firma' || h === 'Foto Cierre') &&
+          v.startsWith('data:image')
+        ) {
           cleanVals[h] = 'Adjunto en plataforma';
         } else {
           cleanVals[h] = v;
@@ -414,19 +460,25 @@ export const CondicionesInsegurasView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-xs">
+            <table className="w-full min-w-[1280px] text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-black uppercase tracking-wider text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Fecha / Hora</th>
-                  <th className="px-4 py-3 text-center">Sem.</th>
-                  <th className="px-4 py-3">Reporta</th>
-                  <th className="px-4 py-3">Sede</th>
-                  <th className="px-4 py-3">Observado en / Lugar</th>
-                  <th className="px-4 py-3">Descripción</th>
-                  <th className="px-4 py-3 text-center">Evidencias</th>
-                  <th className="px-4 py-3 text-center">Estado</th>
-                  <th className="px-4 py-3">Fecha cierre</th>
-                  <th className="px-4 py-3 text-right">Acciones</th>
+                  <th className="px-3.5 py-3">Fecha</th>
+                  <th className="px-3 py-3 text-center">Semana</th>
+                  <th className="px-3.5 py-3">Nombre</th>
+                  <th className="px-3 py-3">Sede</th>
+                  <th className="px-3.5 py-3">Área</th>
+                  <th className="px-3.5 py-3">¿Lo observo en?</th>
+                  <th className="px-3.5 py-3">Descripción</th>
+                  <th className="px-3.5 py-3">Lugar</th>
+                  <th className="px-3 py-3 text-center">Foto</th>
+                  <th className="px-3 py-3 text-center">Estado</th>
+                  <th className="px-3.5 py-3">Fecha cierre</th>
+                  <th className="px-3 py-3 text-center">Foto Cierre</th>
+                  {canAdmin() && (
+                    <th className="px-3 py-3 text-center">Notificado</th>
+                  )}
+                  <th className="px-3.5 py-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -434,11 +486,9 @@ export const CondicionesInsegurasView: React.FC = () => {
                   const isClosed = normalizeTextKey(rec.estado) === 'cerrado';
                   return (
                     <tr key={rec.idReporte} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                      {/* 1. Fecha */}
+                      <td className="px-3.5 py-3 align-top whitespace-nowrap">
                         <div className="font-bold text-slate-800">{rec.fecha || '—'}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {rec.hora || '—'}
-                        </div>
                         <div className="mt-0.5 flex items-center gap-1 text-[10px]">
                           {rec.syncedToDrive ? (
                             <span className="inline-flex items-center gap-0.5 text-emerald-600 font-semibold">
@@ -452,85 +502,87 @@ export const CondicionesInsegurasView: React.FC = () => {
                         </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top text-center whitespace-nowrap">
+                      {/* 2. Semana */}
+                      <td className="px-3 py-3 align-top text-center whitespace-nowrap">
                         <span className="font-bold text-slate-700">
                           {rec.semana || '—'}
                         </span>
                       </td>
 
-                      <td className="px-4 py-3 align-top max-w-[200px]">
-                        <div className="font-bold text-slate-800 truncate">{rec.nombre || '—'}</div>
-                        <div className="text-[11px] text-slate-500 truncate">{rec.cargo || '—'}</div>
+                      {/* 3. Nombre */}
+                      <td className="px-3.5 py-3 align-top max-w-[190px]">
+                        <div className="font-bold text-slate-800 break-words">
+                          {rec.nombre || '—'}
+                        </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                      {/* 4. Sede */}
+                      <td className="px-3 py-3 align-top whitespace-nowrap">
                         <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-black text-[#0A2958] border border-slate-200">
                           {formatSedeShort(rec.sede) || '—'}
                         </span>
                       </td>
 
-                      <td className="px-4 py-3 align-top max-w-[170px]">
-                        <span className="inline-block rounded-md bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 border border-sky-200 mb-1">
-                          {rec.loObservoEn || '—'}
+                      {/* 5. Área */}
+                      <td className="px-3.5 py-3 align-top max-w-[150px]">
+                        <span className="text-slate-700 font-medium break-words">
+                          {rec.area || '—'}
                         </span>
-                        <div className="text-slate-700 font-medium break-words">
-                          {rec.lugar || '—'}
-                        </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top max-w-[240px]">
+                      {/* 6. ¿Lo observo en? */}
+                      <td className="px-3.5 py-3 align-top whitespace-nowrap">
+                        <span className="inline-block rounded-md bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 border border-sky-200">
+                          {rec.loObservoEn || '—'}
+                        </span>
+                      </td>
+
+                      {/* 7. Descripción */}
+                      <td className="px-3.5 py-3 align-top max-w-[240px]">
                         <p className="text-slate-700 line-clamp-3 break-words">
                           {rec.descripcion || '—'}
                         </p>
                       </td>
 
-                      <td className="px-4 py-3 align-top text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
-                          {rec.foto ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setZoomImage({
-                                  src: rec.foto!,
-                                  title: `Foto · ${rec.fecha || rec.nombre}`,
-                                })
-                              }
-                              className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:ring-2 hover:ring-[#0A2958] cursor-pointer"
-                              title="Ver fotografía"
-                            >
-                              {rec.foto.startsWith('data:image') ||
-                              rec.foto.startsWith('http') ? (
-                                <img
-                                  src={rec.foto}
-                                  alt="Evidencia"
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <ImageIcon className="h-4 w-4 text-slate-600" />
-                              )}
-                            </button>
-                          ) : (
-                            <span className="text-[10px] text-slate-300">—</span>
-                          )}
-                          {rec.firma && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setZoomImage({
-                                  src: rec.firma!,
-                                  title: `Firma · ${rec.nombre}`,
-                                })
-                              }
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                              title="Ver firma"
-                            >
-                              <PenTool className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                      {/* 8. Lugar */}
+                      <td className="px-3.5 py-3 align-top max-w-[160px]">
+                        <div className="text-slate-700 font-medium break-words">
+                          {rec.lugar || '—'}
                         </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top text-center whitespace-nowrap">
+                      {/* 9. Foto */}
+                      <td className="px-3 py-3 align-top text-center whitespace-nowrap">
+                        {rec.foto ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomImage({
+                                src: rec.foto!,
+                                title: `Foto · ${rec.fecha || rec.nombre}`,
+                              })
+                            }
+                            className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:ring-2 hover:ring-[#0A2958] cursor-pointer"
+                            title="Ver fotografía"
+                          >
+                            {rec.foto.startsWith('data:image') ||
+                            rec.foto.startsWith('http') ? (
+                              <img
+                                src={rec.foto}
+                                alt="Evidencia"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <ImageIcon className="h-4 w-4 text-slate-600" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-300">—</span>
+                        )}
+                      </td>
+
+                      {/* 10. Estado */}
+                      <td className="px-3 py-3 align-top text-center whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold border ${
                             isClosed
@@ -547,12 +599,68 @@ export const CondicionesInsegurasView: React.FC = () => {
                         </span>
                       </td>
 
-                      <td className="px-4 py-3 align-top whitespace-nowrap text-slate-700 font-medium">
+                      {/* 11. Fecha cierre */}
+                      <td className="px-3.5 py-3 align-top whitespace-nowrap text-slate-700 font-medium">
                         {rec.fechaCierre || '—'}
                       </td>
 
+                      {/* 12. Foto Cierre */}
+                      <td className="px-3 py-3 align-top text-center whitespace-nowrap">
+                        {rec.fotoCierre ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomImage({
+                                src: rec.fotoCierre!,
+                                title: `Foto cierre · ${rec.fechaCierre || rec.nombre}`,
+                              })
+                            }
+                            className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border-2 border-emerald-400 bg-emerald-50 hover:ring-2 hover:ring-emerald-600 cursor-pointer"
+                            title="Ver foto de cierre"
+                          >
+                            {rec.fotoCierre.startsWith('data:image') ||
+                            rec.fotoCierre.startsWith('http') ? (
+                              <img
+                                src={rec.fotoCierre}
+                                alt="Foto cierre"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-300">—</span>
+                        )}
+                      </td>
+
+                      {/* 13. Notificado (solo administrador) */}
+                      {canAdmin() && (
+                        <td className="px-3 py-3 align-top text-center whitespace-nowrap">
+                          {isCondicionNotificada(rec.notificado) ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                              <Mail className="h-3 w-3" /> Sí
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                              No
+                            </span>
+                          )}
+                        </td>
+                      )}
+
                       <td className="px-4 py-3 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          {canAdmin() && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenNotify(rec)}
+                              className="rounded-lg p-1.5 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800 cursor-pointer"
+                              title="Enviar notificación por correo"
+                            >
+                              <Mail className="h-4 w-4" />
+                            </button>
+                          )}
                           {canEdit() && (
                             <button
                               type="button"
@@ -629,6 +737,93 @@ export const CondicionesInsegurasView: React.FC = () => {
               ) : (
                 <p className="text-xs text-slate-600 break-all p-4">{zoomImage.src}</p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notify Confirmation Modal (Admin only) */}
+      {notifyTarget && canAdmin() && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
+                <Mail className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-900">
+                  Enviar notificación por correo
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Se enviará la información de esta condición insegura y se marcará <strong>Notificado = Sí</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+              <div><strong>Fecha:</strong> {notifyTarget.fecha || '—'}</div>
+              <div><strong>¿Lo observo en?:</strong> {notifyTarget.loObservoEn || '—'}</div>
+              <div><strong>Lugar:</strong> {notifyTarget.lugar || '—'}</div>
+              <div><strong>Descripción:</strong> {notifyTarget.descripcion || '—'}</div>
+              <div className="flex items-center gap-2 pt-1">
+                <strong>Foto:</strong>
+                {notifyTarget.foto ? (
+                  notifyTarget.foto.startsWith('data:image') || notifyTarget.foto.startsWith('http') ? (
+                    <img
+                      src={notifyTarget.foto}
+                      alt="Foto reporte"
+                      className="h-12 w-12 rounded-md object-cover border border-slate-200"
+                    />
+                  ) : (
+                    <span className="text-emerald-700 font-semibold">Adjunta en Drive</span>
+                  )
+                ) : (
+                  <span className="text-slate-400">Sin fotografía</span>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Correo(s) destinatario(s) <span className="text-red-600">*</span>
+              </label>
+              <input
+                type="text"
+                value={notifyEmails}
+                onChange={(e) => setNotifyEmails(e.target.value)}
+                placeholder="ejemplo@empresa.com, jefe@empresa.com"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#0A2958] focus:outline-none focus:ring-2 focus:ring-[#0A2958]/20"
+              />
+            </div>
+
+            {notifyError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {notifyError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNotifyTarget(null)}
+                disabled={sendingNotif}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmNotify}
+                disabled={sendingNotif}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                {sendingNotif ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span>{sendingNotif ? 'Enviando...' : 'Enviar correo'}</span>
+              </button>
             </div>
           </div>
         </div>

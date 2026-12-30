@@ -17,6 +17,11 @@ export const ESTADOS_CONDICION_INSEGURA: EstadoCondicionInsegura[] = [
   'Cerrado',
 ];
 
+export const DEFAULT_CONDICIONES_AREAS: string[] = [
+  'Producción Rosas',
+  'Poscosecha',
+];
+
 export const CONDICIONES_INSEGURAS_HEADERS: string[] = [
   'Id_Reporte',
   'Fecha',
@@ -24,9 +29,10 @@ export const CONDICIONES_INSEGURAS_HEADERS: string[] = [
   'Mes',
   'Semana',
   'Hora',
+  'Nombre',
   'Cargo',
   'Sede',
-  'Nombre',
+  'Área',
   '¿Lo observo en?',
   'Descripción',
   'Lugar',
@@ -34,6 +40,8 @@ export const CONDICIONES_INSEGURAS_HEADERS: string[] = [
   'Firma',
   'Estado',
   'Fecha cierre',
+  'Foto Cierre',
+  'Notificado',
 ];
 
 export interface CondicionInseguraRecord {
@@ -45,7 +53,8 @@ export interface CondicionInseguraRecord {
   hora: string; // HH:mm (fija al momento de crear)
   cargo: string; // auto según maestro
   sede: string; // auto según maestro (formato corto: MG, HA, SC, JA, ER)
-  nombre: string; // de hoja maestro (solo cargo diferente a operario)
+  area?: string; // Producción Rosas, Poscosecha u otras agregadas por el usuario
+  nombre: string; // de hoja maestro (cargos SST / Auxiliar Acondicionamiento Físico)
   loObservoEn: ObservadoEnOption | string;
   descripcion: string;
   lugar: string;
@@ -53,6 +62,8 @@ export interface CondicionInseguraRecord {
   firma?: string; // Data URL o URL de Drive
   estado: EstadoCondicionInsegura | string;
   fechaCierre?: string; // YYYY-MM-DD
+  fotoCierre?: string; // Data URL o URL/ruta de Drive
+  notificado?: string; // 'Si' | 'No' | ''
   rowNumber?: number; // Fila en Google Sheets si aplica
   syncedToDrive?: boolean;
   createdAt: string;
@@ -137,9 +148,10 @@ export function getIsoWeekNumber(isoDate?: string): number {
 }
 
 /**
- * Determina si un trabajador de Maestro tiene un cargo diferente a "operario"
+ * Determina si un trabajador de Maestro es elegible para reportar Condiciones Inseguras
+ * (solo cargos que contienen "SEGURIDAD Y SALUD EN EL TRABAJO" o "AUXILIAR ACONDICIONAMIENTO FÍSICO")
  */
-export function isWorkerNonOperario(worker: {
+export function isEligibleCondicionReportante(worker: {
   cargo?: string;
   puesto?: string;
   estado?: string;
@@ -148,7 +160,10 @@ export function isWorkerNonOperario(worker: {
   const rawCargo = String(worker.cargo || worker.puesto || '').trim();
   if (!rawCargo) return false;
   const norm = normalizeTextKey(rawCargo);
-  return !norm.includes('operario');
+  return (
+    norm.includes('seguridad y salud en el trabajo') ||
+    (norm.includes('auxiliar') && norm.includes('acondicionamiento fisico'))
+  );
 }
 
 /**
@@ -186,9 +201,10 @@ export function condicionToSheetRowValues(
     Mes: record.mes || getMonthNameEs(record.fecha),
     Semana: String(record.semana || getIsoWeekNumber(record.fecha)),
     Hora: record.hora,
+    Nombre: record.nombre,
     Cargo: record.cargo,
     Sede: record.sede,
-    Nombre: record.nombre,
+    Área: record.area || '',
     '¿Lo observo en?': record.loObservoEn,
     Descripción: record.descripcion,
     Lugar: record.lugar,
@@ -196,7 +212,14 @@ export function condicionToSheetRowValues(
     Firma: record.firma || '',
     Estado: record.estado || 'Abierto',
     'Fecha cierre': record.fechaCierre || '',
+    'Foto Cierre': record.fotoCierre || '',
+    Notificado: record.notificado || 'No',
   };
+}
+
+export function isCondicionNotificada(value?: string): boolean {
+  const norm = normalizeTextKey(value);
+  return norm === 'si' || norm === 'yes' || norm === 'true' || norm === '1' || norm === 'notificado';
 }
 
 /**

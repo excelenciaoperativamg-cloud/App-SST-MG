@@ -41,7 +41,11 @@ import {
   InspeccionTSAChecklistRecord,
   TipoChecklistTSA,
 } from '../types/alturas';
-import { CondicionInseguraRecord } from '../types/condicionesInseguras';
+import {
+  CondicionInseguraRecord,
+  DEFAULT_CONDICIONES_AREAS,
+  normalizeTextKey,
+} from '../types/condicionesInseguras';
 import {
   APP_PERMISSION_MODULES,
   AllowedPersonEntry,
@@ -89,6 +93,7 @@ const KEYS = {
   ALTURAS_PERMISOS_TSA: 'mg_sst_alturas_permisos_tsa_v1',
   ALTURAS_CHECKLISTS_TSA: 'mg_sst_alturas_checklists_tsa_v1',
   CONDICIONES_INSEGURAS: 'mg_sst_condiciones_inseguras_v1',
+  CONDICIONES_AREAS: 'mg_sst_condiciones_areas_v1',
   FORM_PERMISSIONS: 'mg_sst_form_permissions_v2',
 };
 
@@ -3235,8 +3240,11 @@ export const storageService = {
         return {
           ...r,
           // Si Drive no devolvió imagen/firma pero localmente ya existía, conservarla
+          area: r.area || prev?.area || '',
           foto: r.foto || prev?.foto || '',
           firma: r.firma || prev?.firma || '',
+          fotoCierre: r.fotoCierre || prev?.fotoCierre || '',
+          notificado: r.notificado || prev?.notificado || 'No',
           syncedToDrive: true,
         };
       }),
@@ -3244,6 +3252,45 @@ export const storageService = {
     this.safeSetItem(KEYS.CONDICIONES_INSEGURAS, JSON.stringify(merged));
     this.notify();
     return merged;
+  },
+
+  getCondicionesAreas(): string[] {
+    try {
+      const raw = localStorage.getItem(KEYS.CONDICIONES_AREAS);
+      const custom: string[] = raw ? JSON.parse(raw) : [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      const pushUnique = (val: string) => {
+        const clean = String(val || '').trim();
+        if (!clean) return;
+        const key = normalizeTextKey(clean);
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(clean);
+      };
+      DEFAULT_CONDICIONES_AREAS.forEach(pushUnique);
+      if (Array.isArray(custom)) custom.forEach(pushUnique);
+      this.getCondicionesInseguras().forEach((r) => {
+        if (r.area) pushUnique(r.area);
+      });
+      return out;
+    } catch {
+      return [...DEFAULT_CONDICIONES_AREAS];
+    }
+  },
+
+  addCondicionArea(newArea: string): string[] {
+    const clean = String(newArea || '').trim();
+    const current = this.getCondicionesAreas();
+    if (!clean) return current;
+    const key = normalizeTextKey(clean);
+    if (current.some((a) => normalizeTextKey(a) === key)) {
+      return current;
+    }
+    const updated = [...current, clean];
+    this.safeSetItem(KEYS.CONDICIONES_AREAS, JSON.stringify(updated));
+    this.notify();
+    return updated;
   },
 
   // ==================== ADMINISTRACIÓN - PERMISOS FORMULARIOS ====================

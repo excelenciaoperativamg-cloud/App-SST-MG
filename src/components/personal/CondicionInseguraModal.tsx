@@ -13,6 +13,10 @@ import {
   CheckCircle2,
   Loader2,
   ChevronDown,
+  Mail,
+  Send,
+  ShieldCheck,
+  Plus,
 } from 'lucide-react';
 import { useSST } from '../../context/SSTContext';
 import { useAuth } from '../../context/AuthContext';
@@ -27,7 +31,8 @@ import {
   getLocalTodayIso,
   getMonthNameEs,
   getYearFromIso,
-  isWorkerNonOperario,
+  isCondicionNotificada,
+  isEligibleCondicionReportante,
   normalizeTextKey,
 } from '../../types/condicionesInseguras';
 import { SignaturePad } from '../common/SignaturePad';
@@ -85,16 +90,18 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
   onSaved,
 }) => {
   const { workers } = useSST();
-  const { user } = useAuth();
+  const { user, canAdmin } = useAuth();
+  const isAdmin = canAdmin();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const closeFileInputRef = useRef<HTMLInputElement | null>(null);
   const workerDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const isEditing = Boolean(recordToEdit);
 
-  // Solo nombres de la hoja Maestro cuyo cargo sea diferente a operario
+  // Solo nombres de la hoja Maestro con cargo SEGURIDAD Y SALUD EN EL TRABAJO o AUXILIAR ACONDICIONAMIENTO FÍSICO
   const eligibleWorkers = useMemo(() => {
     const filtered = workers
-      .filter((w) => isWorkerNonOperario(w))
+      .filter((w) => isEligibleCondicionReportante(w))
       .map((w) => ({
         id: w.id,
         nombre: String(w.nombre || '').trim(),
@@ -122,6 +129,12 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
   const [nombre, setNombre] = useState('');
   const [cargo, setCargo] = useState('');
   const [sede, setSede] = useState('');
+  const [area, setArea] = useState('');
+  const [areaOptions, setAreaOptions] = useState<string[]>(() =>
+    storageService.getCondicionesAreas()
+  );
+  const [addingArea, setAddingArea] = useState(false);
+  const [newAreaName, setNewAreaName] = useState('');
   const [loObservoEn, setLoObservoEn] = useState('Equipos');
   const [descripcion, setDescripcion] = useState('');
   const [lugar, setLugar] = useState('');
@@ -129,11 +142,18 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
   const [firma, setFirma] = useState('');
   const [estado, setEstado] = useState('Abierto');
   const [fechaCierre, setFechaCierre] = useState('');
+  const [fotoCierre, setFotoCierre] = useState('');
+  const [notificado, setNotificado] = useState<'Si' | 'No'>('No');
+  const [notifyEmails, setNotifyEmails] = useState('');
+  const [sendingNotif, setSendingNotif] = useState(false);
+  const [showSendConfirm, setShowSendConfirm] = useState(false);
+  const [notifFeedback, setNotifFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [workerSearch, setWorkerSearch] = useState('');
   const [workerMenuOpen, setWorkerMenuOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [compressingClosePhoto, setCompressingClosePhoto] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -147,6 +167,7 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       setNombre(recordToEdit.nombre || '');
       setCargo(recordToEdit.cargo || '');
       setSede(formatSedeShort(recordToEdit.sede));
+      setArea(recordToEdit.area || '');
       setLoObservoEn(recordToEdit.loObservoEn || 'Equipos');
       setDescripcion(recordToEdit.descripcion || '');
       setLugar(recordToEdit.lugar || '');
@@ -155,6 +176,8 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       const nextEstado = recordToEdit.estado || 'Abierto';
       setEstado(nextEstado);
       setFechaCierre(nextEstado === 'Cerrado' ? recordToEdit.fechaCierre || '' : '');
+      setFotoCierre(nextEstado === 'Cerrado' ? recordToEdit.fotoCierre || '' : '');
+      setNotificado(isCondicionNotificada(recordToEdit.notificado) ? 'Si' : 'No');
       setWorkerSearch(recordToEdit.nombre || '');
     } else {
       const today = getLocalTodayIso();
@@ -166,6 +189,7 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       setNombre('');
       setCargo('');
       setSede('');
+      setArea('');
       setLoObservoEn('Equipos');
       setDescripcion('');
       setLugar('');
@@ -173,8 +197,16 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       setFirma('');
       setEstado('Abierto');
       setFechaCierre('');
+      setFotoCierre('');
+      setNotificado('No');
       setWorkerSearch('');
     }
+    setAreaOptions(storageService.getCondicionesAreas());
+    setAddingArea(false);
+    setNewAreaName('');
+    setNotifyEmails(googleDriveService.getCondicionesNotifyEmails());
+    setShowSendConfirm(false);
+    setNotifFeedback(null);
     setWorkerMenuOpen(false);
     setErrorMsg('');
   }, [isOpen, recordToEdit, existingRecords]);
@@ -220,6 +252,7 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
     setEstado(nextEstado);
     if (nextEstado !== 'Cerrado') {
       setFechaCierre('');
+      setFotoCierre('');
     }
   };
 
@@ -243,12 +276,89 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
     }
   };
 
+  const handleClosePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Selecciona un archivo de imagen válido para la foto de cierre.');
+      return;
+    }
+    setCompressingClosePhoto(true);
+    setErrorMsg('');
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setFotoCierre(dataUrl);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error al procesar la foto de cierre.');
+    } finally {
+      setCompressingClosePhoto(false);
+      if (closeFileInputRef.current) closeFileInputRef.current.value = '';
+    }
+  };
+
+  const buildDraftRecord = (overrideNotificado?: 'Si' | 'No'): CondicionInseguraRecord => ({
+    idReporte,
+    fecha,
+    anio: getYearFromIso(fecha),
+    mes: getMonthNameEs(fecha),
+    semana: getIsoWeekNumber(fecha),
+    hora,
+    cargo: cargo.trim(),
+    sede: formatSedeShort(sede),
+    area: area.trim(),
+    nombre: nombre.trim(),
+    loObservoEn,
+    descripcion: descripcion.trim(),
+    lugar: lugar.trim(),
+    foto,
+    firma,
+    estado,
+    fechaCierre: estado === 'Cerrado' ? fechaCierre : '',
+    fotoCierre: estado === 'Cerrado' ? fotoCierre : '',
+    notificado: isAdmin ? (overrideNotificado ?? notificado) : (recordToEdit?.notificado || 'No'),
+    rowNumber: recordToEdit?.rowNumber,
+    syncedToDrive: false,
+    createdAt: recordToEdit?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdBy: user?.email || user?.displayName || 'Sistema SST',
+  });
+
+  const handleConfirmSendNotification = async () => {
+    setNotifFeedback(null);
+    const cleanEmails = notifyEmails.trim();
+    if (!cleanEmails) {
+      setNotifFeedback({ type: 'error', text: 'Ingresa al menos un correo destinatario.' });
+      return;
+    }
+    setSendingNotif(true);
+    try {
+      const draft = buildDraftRecord('Si');
+      const res = await googleDriveService.sendCondicionInseguraNotification(draft, cleanEmails);
+      if (res.success) {
+        setNotificado('Si');
+        storageService.saveCondicionInsegura({
+          ...draft,
+          notificado: 'Si',
+          syncedToDrive: recordToEdit?.syncedToDrive ?? false,
+        });
+        setShowSendConfirm(false);
+        setNotifFeedback({ type: 'success', text: res.message });
+      } else {
+        setNotifFeedback({ type: 'error', text: res.message });
+      }
+    } finally {
+      setSendingNotif(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!nombre.trim()) {
-      setErrorMsg('Selecciona un nombre de la hoja Maestro (cargos diferentes a operario).');
+      setErrorMsg(
+        'Selecciona un nombre con cargo SEGURIDAD Y SALUD EN EL TRABAJO o AUXILIAR ACONDICIONAMIENTO FÍSICO.'
+      );
       return;
     }
     if (!loObservoEn.trim()) {
@@ -267,33 +377,22 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       setErrorMsg('Indica la fecha de cierre para marcar el reporte como Cerrado.');
       return;
     }
+    if (estado === 'Cerrado' && !fotoCierre) {
+      setErrorMsg('Adjunta la foto de cierre para marcar el reporte como Cerrado.');
+      return;
+    }
+
+    const wasNotified = isCondicionNotificada(recordToEdit?.notificado);
+    const shouldAutoNotify = isAdmin && notificado === 'Si' && !wasNotified;
+    if (shouldAutoNotify && !notifyEmails.trim()) {
+      setErrorMsg('Ingresa el correo destinatario para enviar la notificación automática al marcar Notificado = Sí.');
+      return;
+    }
 
     setSaving(true);
     try {
       // Año y Mes se calculan automáticamente desde Fecha (no se muestran en el formulario)
-      const record: CondicionInseguraRecord = {
-        idReporte,
-        fecha,
-        anio: getYearFromIso(fecha),
-        mes: getMonthNameEs(fecha),
-        semana: getIsoWeekNumber(fecha),
-        hora,
-        cargo: cargo.trim(),
-        sede: formatSedeShort(sede),
-        nombre: nombre.trim(),
-        loObservoEn,
-        descripcion: descripcion.trim(),
-        lugar: lugar.trim(),
-        foto,
-        firma,
-        estado,
-        fechaCierre: estado === 'Cerrado' ? fechaCierre : '',
-        rowNumber: recordToEdit?.rowNumber,
-        syncedToDrive: false,
-        createdAt: recordToEdit?.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        createdBy: user?.email || user?.displayName || 'Sistema SST',
-      };
+      const record = buildDraftRecord();
 
       const savedLocal = storageService.saveCondicionInsegura(record, {
         email: user?.email || 'sst@mgconsultores.com',
@@ -301,15 +400,27 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
       });
 
       const driveRes = await googleDriveService.saveCondicionInseguraToDrive(savedLocal);
+      let finalMessage = driveRes.message;
+      let finalRecord = savedLocal;
       if (driveRes.success) {
-        storageService.saveCondicionInsegura({
+        finalRecord = storageService.saveCondicionInsegura({
           ...savedLocal,
           rowNumber: driveRes.rowNumber ?? savedLocal.rowNumber,
           syncedToDrive: true,
         });
       }
 
-      onSaved(driveRes.message, driveRes.success);
+      if (shouldAutoNotify) {
+        const mailRes = await googleDriveService.sendCondicionInseguraNotification(
+          finalRecord,
+          notifyEmails.trim()
+        );
+        finalMessage = mailRes.success
+          ? `${finalMessage} ${mailRes.message}`
+          : `${finalMessage} (${mailRes.message})`;
+      }
+
+      onSaved(finalMessage, driveRes.success);
       onClose();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Error al guardar el reporte.');
@@ -444,7 +555,7 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
                     {filteredWorkers.length === 0 ? (
                       <div className="px-3 py-3 text-center text-xs text-slate-500">
                         {eligibleWorkers.length === 0
-                          ? 'No hay registros activos con cargo diferente a operario en Maestro.'
+                          ? 'No hay registros activos con cargo SEGURIDAD Y SALUD EN EL TRABAJO o AUXILIAR ACONDICIONAMIENTO FÍSICO en Maestro.'
                           : 'No se encontraron coincidencias.'}
                       </div>
                     ) : (
@@ -504,6 +615,84 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
                   placeholder="—"
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-center text-[#0A2958] cursor-not-allowed"
                 />
+              </div>
+
+              {/* Área (después de Sede, permite agregar más opciones) */}
+              <div className="sm:col-span-12">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Área
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingArea((prev) => !prev);
+                      setNewAreaName('');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0A2958] hover:underline cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{addingArea ? 'Cancelar' : 'Agregar otra área'}</span>
+                  </button>
+                </div>
+
+                {addingArea ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newAreaName}
+                      onChange={(e) => setNewAreaName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const trimmed = newAreaName.trim();
+                          if (!trimmed) return;
+                          const updated = storageService.addCondicionArea(trimmed);
+                          setAreaOptions(updated);
+                          const matched = updated.find(
+                            (a) => normalizeTextKey(a) === normalizeTextKey(trimmed)
+                          );
+                          setArea(matched || trimmed);
+                          setNewAreaName('');
+                          setAddingArea(false);
+                        }
+                      }}
+                      placeholder="Escribe el nombre de la nueva área..."
+                      className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs text-slate-800 focus:border-[#0A2958] focus:outline-none focus:ring-2 focus:ring-[#0A2958]/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = newAreaName.trim();
+                        if (!trimmed) return;
+                        const updated = storageService.addCondicionArea(trimmed);
+                        setAreaOptions(updated);
+                        const matched = updated.find(
+                          (a) => normalizeTextKey(a) === normalizeTextKey(trimmed)
+                        );
+                        setArea(matched || trimmed);
+                        setNewAreaName('');
+                        setAddingArea(false);
+                      }}
+                      className="rounded-xl bg-[#0A2958] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#123e80] cursor-pointer"
+                    >
+                      Agregar
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={area}
+                    onChange={(e) => setArea(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-800 focus:border-[#0A2958] focus:outline-none focus:ring-2 focus:ring-[#0A2958]/20"
+                  >
+                    <option value="">Seleccionar área...</option>
+                    {areaOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
           </div>
@@ -698,6 +887,197 @@ export const CondicionInseguraModal: React.FC<CondicionInseguraModalProps> = ({
               />
             </div>
           </div>
+
+          {/* Foto Cierre (obligatoria si Estado === Cerrado) */}
+          {estado === 'Cerrado' && (
+            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+              <label className="block text-xs font-bold text-emerald-900">
+                Foto Cierre <span className="text-red-600">*</span>
+              </label>
+              <p className="text-[11px] text-emerald-800/80">
+                Adjunta la evidencia fotográfica que demuestre el cierre de la condición insegura.
+              </p>
+              <input
+                ref={closeFileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleClosePhotoSelect}
+                className="hidden"
+              />
+              {fotoCierre ? (
+                <div className="relative overflow-hidden rounded-xl border border-emerald-200 bg-white">
+                  {fotoCierre.startsWith('data:image') || fotoCierre.startsWith('http') ? (
+                    <img
+                      src={fotoCierre}
+                      alt="Evidencia de cierre"
+                      className="h-44 w-full object-cover"
+                    />
+                  ) : (
+                    <div className="p-4 text-xs text-slate-700 break-all">
+                      Archivo registrado en Drive: <strong>{fotoCierre}</strong>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between border-t border-emerald-100 bg-white px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => closeFileInputRef.current?.click()}
+                      className="text-xs font-bold text-[#0A2958] hover:underline cursor-pointer"
+                    >
+                      Cambiar foto de cierre
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFotoCierre('')}
+                      className="flex items-center gap-1 text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Quitar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => closeFileInputRef.current?.click()}
+                  disabled={compressingClosePhoto}
+                  className="flex h-36 w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-emerald-300 bg-white text-emerald-800 transition-colors hover:border-emerald-500 hover:bg-emerald-50/60 cursor-pointer"
+                >
+                  {compressingClosePhoto ? (
+                    <>
+                      <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                      <span className="text-xs font-semibold">Procesando foto de cierre...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="h-6 w-6 text-emerald-600" />
+                      <span className="text-xs font-bold">Tomar o adjuntar foto de cierre</span>
+                      <span className="text-[11px] text-emerald-700/70">Requerida para estado Cerrado</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Notificado (solo visible y editable para administrador) */}
+          {isAdmin && (
+            <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-indigo-700" />
+                  <h3 className="text-xs font-black uppercase tracking-wider text-indigo-900">
+                    Notificado (solo administrador)
+                  </h3>
+                </div>
+                <div className="inline-flex rounded-xl border border-indigo-200 bg-white p-0.5">
+                  {(['No', 'Si'] as const).map((opt) => {
+                    const active = notificado === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setNotificado(opt)}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                          active
+                            ? opt === 'Si'
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'bg-slate-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt === 'Si' ? 'Sí' : 'No'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-8">
+                  <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                    Correo(s) destinatario(s) (separados por coma)
+                  </label>
+                  <input
+                    type="text"
+                    value={notifyEmails}
+                    onChange={(e) => setNotifyEmails(e.target.value)}
+                    placeholder="ejemplo@empresa.com, responsable@empresa.com"
+                    className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#0A2958] focus:outline-none focus:ring-2 focus:ring-[#0A2958]/20"
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifFeedback(null);
+                      setShowSendConfirm(true);
+                    }}
+                    disabled={sendingNotif}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>Enviar notificación</span>
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-indigo-900/75">
+                Al notificar se enviará un correo automático con: <strong>Fecha</strong>, <strong>¿Lo observo en?</strong>, <strong>Descripción</strong>, <strong>Lugar</strong> y <strong>Foto</strong>.
+              </p>
+
+              {notifFeedback && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                    notifFeedback.type === 'success'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-700'
+                  }`}
+                >
+                  {notifFeedback.text}
+                </div>
+              )}
+
+              {showSendConfirm && (
+                <div className="rounded-xl border border-indigo-300 bg-white p-3.5 space-y-2.5 shadow-sm">
+                  <div className="text-xs font-black text-[#0A2958]">
+                    ¿Confirmar envío de correo de notificación?
+                  </div>
+                  <div className="text-[11px] text-slate-600 space-y-0.5">
+                    <div><strong>Para:</strong> {notifyEmails.trim() || '(Sin correo definido)'}</div>
+                    <div><strong>Fecha:</strong> {fecha || '—'}</div>
+                    <div><strong>¿Lo observo en?:</strong> {loObservoEn || '—'}</div>
+                    <div><strong>Lugar:</strong> {lugar || '—'}</div>
+                    <div><strong>Descripción:</strong> {descripcion || '—'}</div>
+                    <div><strong>Foto:</strong> {foto ? 'Adjunta' : 'Sin fotografía'}</div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowSendConfirm(false)}
+                      disabled={sendingNotif}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmSendNotification}
+                      disabled={sendingNotif}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer disabled:opacity-60"
+                    >
+                      {sendingNotif ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Send className="h-3 w-3" />
+                      )}
+                      <span>Confirmar y enviar</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Actions */}
           <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-slate-200 pt-4">

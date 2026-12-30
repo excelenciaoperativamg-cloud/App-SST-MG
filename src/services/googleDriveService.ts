@@ -34,6 +34,7 @@ const EMERGENCY_LAST_SYNC_KEY = 'mg_sst_emergency_last_sync';
 const OTRAS_INSPECCIONES_SPREADSHEET_ID_KEY = 'mg_sst_otras_inspecciones_spreadsheet_id';
 const OTRAS_INSPECCIONES_SPREADSHEET_NAME_KEY = 'mg_sst_otras_inspecciones_spreadsheet_name';
 const CONDICIONES_INSEGURAS_LAST_SYNC_KEY = 'mg_sst_condiciones_inseguras_last_sync';
+const CONDICIONES_NOTIFY_EMAILS_KEY = 'mg_sst_condiciones_notify_emails';
 const CONDICIONES_INSEGURAS_SHEET_NAME = 'Condiciones Inseguras';
 
 function cleanEnvValue(val: unknown): string {
@@ -2302,6 +2303,7 @@ export const googleDriveService = {
     const idxHora = findIdx(['Hora']);
     const idxCargo = findIdx(['Cargo']);
     const idxSede = findIdx(['Sede']);
+    const idxArea = findIdx(['Área', 'Area']);
     const idxNombre = findIdx(['Nombre']);
     const idxObservoEn = findIdx(['¿Lo observo en?', 'Lo observo en?', 'Lo observo en', 'Observado en']);
     const idxDescripcion = findIdx(['Descripción', 'Descripcion']);
@@ -2310,6 +2312,8 @@ export const googleDriveService = {
     const idxFirma = findIdx(['Firma']);
     const idxEstado = findIdx(['Estado']);
     const idxFechaCierre = findIdx(['Fecha cierre', 'Fecha de cierre', 'Fecha_Cierre']);
+    const idxFotoCierre = findIdx(['Foto Cierre', 'Foto cierre', 'Foto_Cierre', 'Fotografía Cierre', 'Fotografia Cierre']);
+    const idxNotificado = findIdx(['Notificado', 'Notificada']);
 
     const parsed: CondicionInseguraRecord[] = [];
     for (let r = 1; r < allRows.length; r++) {
@@ -2333,6 +2337,7 @@ export const googleDriveService = {
         hora: getVal(idxHora),
         cargo: getVal(idxCargo),
         sede: formatSedeShort(getVal(idxSede)),
+        area: getVal(idxArea),
         nombre: getVal(idxNombre),
         loObservoEn: getVal(idxObservoEn),
         descripcion: getVal(idxDescripcion),
@@ -2341,6 +2346,8 @@ export const googleDriveService = {
         firma: getVal(idxFirma),
         estado: getVal(idxEstado) || 'Abierto',
         fechaCierre: normalizeSheetDateToIso(getVal(idxFechaCierre)),
+        fotoCierre: getVal(idxFotoCierre),
+        notificado: getVal(idxNotificado) || 'No',
         rowNumber: r + 1,
         syncedToDrive: true,
         createdAt: nowIso,
@@ -2404,6 +2411,7 @@ export const googleDriveService = {
                     hora: String(item?.hora || item?.Hora || '').trim(),
                     cargo: String(item?.cargo || item?.Cargo || '').trim(),
                     sede: formatSedeShort(String(item?.sede || item?.Sede || '')),
+                    area: String(item?.area || item?.Área || item?.Area || '').trim(),
                     nombre: String(item?.nombre || item?.Nombre || '').trim(),
                     loObservoEn: String(item?.loObservoEn || item?.['¿Lo observo en?'] || '').trim(),
                     descripcion: String(item?.descripcion || item?.Descripción || '').trim(),
@@ -2414,6 +2422,8 @@ export const googleDriveService = {
                     fechaCierre: normalizeSheetDateToIso(
                       String(item?.fechaCierre || item?.['Fecha cierre'] || '')
                     ),
+                    fotoCierre: String(item?.fotoCierre || item?.['Foto Cierre'] || '').trim(),
+                    notificado: String(item?.notificado || item?.Notificado || 'No').trim(),
                     rowNumber: item?.rowNumber ? Number(item.rowNumber) : undefined,
                     syncedToDrive: true,
                     createdAt: item?.createdAt || new Date().toISOString(),
@@ -2721,6 +2731,90 @@ export const googleDriveService = {
       return {
         success: false,
         message: `Eliminado localmente. Pendiente eliminar en Drive: ${err?.message || 'Verifica el script'}`,
+      };
+    }
+  },
+
+  getCondicionesNotifyEmails(): string {
+    return cleanEnvValue(localStorage.getItem(CONDICIONES_NOTIFY_EMAILS_KEY));
+  },
+
+  setCondicionesNotifyEmails(emails: string): void {
+    const clean = String(emails || '').trim();
+    if (clean) {
+      localStorage.setItem(CONDICIONES_NOTIFY_EMAILS_KEY, clean);
+    } else {
+      localStorage.removeItem(CONDICIONES_NOTIFY_EMAILS_KEY);
+    }
+  },
+
+  async sendCondicionInseguraNotification(
+    record: CondicionInseguraRecord,
+    recipientEmails: string
+  ): Promise<{ success: boolean; message: string; notificado?: string }> {
+    const cleanTo = String(recipientEmails || '').trim();
+    if (!cleanTo) {
+      return {
+        success: false,
+        message: 'Ingresa al menos un correo destinatario para enviar la notificación.',
+      };
+    }
+
+    const targetUrl = this.getEffectiveCondicionesAppsScriptUrl();
+    if (!targetUrl || !targetUrl.startsWith('https://script.google.com/')) {
+      return {
+        success: false,
+        message:
+          'Configura la URL del Apps Script en Integración Drive para enviar correos automáticos.',
+      };
+    }
+
+    try {
+      const res = await fetchWithTimeout(
+        targetUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          redirect: 'follow',
+          body: JSON.stringify({
+            action: 'sendCondicionInseguraNotification',
+            spreadsheetId: this.getOtrasInspeccionesSpreadsheetId(),
+            sheetName: CONDICIONES_INSEGURAS_SHEET_NAME,
+            idReporte: record.idReporte,
+            rowNumber: record.rowNumber,
+            to: cleanTo,
+            record: {
+              idReporte: record.idReporte,
+              fecha: record.fecha,
+              loObservoEn: record.loObservoEn,
+              descripcion: record.descripcion,
+              lugar: record.lugar,
+              foto: record.foto || '',
+              sede: record.sede,
+              nombre: record.nombre,
+            },
+          }),
+        },
+        35000
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(
+          data.message ||
+            'El Apps Script aún no tiene la acción sendCondicionInseguraNotification. Actualiza la implementación con Nueva versión.'
+        );
+      }
+      this.setCondicionesNotifyEmails(cleanTo);
+      return {
+        success: true,
+        notificado: data.notificado || 'Si',
+        message: data.message || `Notificación enviada a ${cleanTo}.`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: `No se pudo enviar el correo: ${err?.message || 'Verifica y actualiza la nueva versión del Apps Script.'}`,
       };
     }
   },

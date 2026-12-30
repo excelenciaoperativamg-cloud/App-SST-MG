@@ -431,63 +431,59 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
         </div>
       </div>
 
-      {/* Main layout: Charts Grid + Slicer Rail */}
-      <div className="flex flex-col xl:flex-row gap-4 items-start">
-        {/* Slicer Rail (shows on top for smaller screens, right rail on xl like reference) */}
-        <aside className="w-full xl:w-48 xl:order-2 shrink-0 flex flex-row xl:flex-col gap-3 flex-wrap">
-          <div className="bg-white rounded-xl border border-emerald-600/35 p-3 flex-1 min-w-[160px] xl:w-full">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0A2958] uppercase tracking-wide mb-2">
-              <Filter className="w-3.5 h-3.5" />
-              <span>Contrato</span>
-            </div>
-            <div className="flex flex-wrap xl:flex-col gap-1.5">
-              {['TODOS', ...contratoOptions].map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => onSelectContrato(opt)}
-                  className={`text-left px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    selectedContrato === opt
-                      ? 'bg-[#0F766E] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {opt === 'TODOS' ? 'Todos' : opt}
-                </button>
-              ))}
-            </div>
+      {/* Compact Horizontal Filters Bar (Contrato + Tipo Evento) */}
+      <div className="bg-white rounded-xl border border-emerald-600/35 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0A2958] uppercase tracking-wide mr-1">
+            <Filter className="w-3.5 h-3.5" />
+            <span>Contrato:</span>
           </div>
+          {['TODOS', ...contratoOptions].map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => onSelectContrato(opt)}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                selectedContrato === opt
+                  ? 'bg-[#0F766E] text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {opt === 'TODOS' ? 'Todos' : opt}
+            </button>
+          ))}
+        </div>
 
-          <div className="bg-white rounded-xl border border-emerald-600/35 p-3 flex-1 min-w-[160px] xl:w-full">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0A2958] uppercase tracking-wide mb-2">
-              <Filter className="w-3.5 h-3.5" />
-              <span>Tipo Evento</span>
-            </div>
-            <div className="flex flex-wrap xl:flex-col gap-1.5">
-              {['TODOS', ...tipoEventoOptions].map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => onSelectTipoEvento(opt)}
-                  className={`text-left px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    selectedTipoEvento === opt
-                      ? 'bg-[#0F766E] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {opt === 'TODOS' ? 'Todos' : opt}
-                </button>
-              ))}
-            </div>
+        <div className="hidden md:block h-6 w-px bg-slate-200 shrink-0" />
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0A2958] uppercase tracking-wide mr-1">
+            <Filter className="w-3.5 h-3.5" />
+            <span>Tipo Evento:</span>
           </div>
-        </aside>
+          {['TODOS', ...tipoEventoOptions].map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => onSelectTipoEvento(opt)}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                selectedTipoEvento === opt
+                  ? 'bg-[#0F766E] text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {opt === 'TODOS' ? 'Todos' : opt}
+            </button>
+          ))}
+        </div>
+      </div>
 
-        {/* 16 Charts Grid */}
-        <div className="flex-1 xl:order-1 min-w-0 w-full space-y-4">
+      {/* Full-width 16 Charts Grid */}
+      <div className="w-full min-w-0 space-y-4">
           {/* Row 1: Eventos y Días + Sexo Biológico */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="Eventos y Días de Incapacidad">
-              <div className="h-64 w-full">
+              <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={activeMonthlyData} margin={{ top: 18, right: 8, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -514,7 +510,7 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
             </ChartCard>
 
             <ChartCard title="Eventos y Días por Sexo Biológico">
-              <div className="h-64 w-full">
+              <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={bySexo}
@@ -541,7 +537,7 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
           {/* Row 2: Tasa Accidentalidad + Duración Promedio Días Incapacidad */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="Tasa Accidentalidad (%)" subtitle="Eventos / Prom. Personas">
-              <div className="h-60 w-full">
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={activeMonthlyData} margin={{ top: 18, right: 8, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -560,7 +556,7 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
             </ChartCard>
 
             <ChartCard title="Duración Promedio Días Incapacidad">
-              <div className="h-60 w-full">
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={activeMonthlyData} margin={{ top: 18, right: 8, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -581,22 +577,23 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
           {/* Row 3: AT vs Días por Área + Accidentalidad por Causa Principal */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="AT vs Días Incapacidad por Área">
-              <div className="h-64 w-full">
+              <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={byArea} margin={{ top: 16, right: 8, left: -12, bottom: 32 }}>
+                  <ComposedChart data={byArea} margin={{ top: 8, right: 8, left: -12, bottom: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis
                       dataKey="name"
                       tick={{ fontSize: 9, fill: '#475569' }}
-                      angle={-30}
+                      angle={-32}
                       textAnchor="end"
                       interval={0}
-                      tickFormatter={(v) => shortLabel(v, 14)}
+                      height={58}
+                      tickFormatter={(v) => shortLabel(v, 16)}
                     />
                     <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#475569' }} />
                     <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10, fill: RED_LINE }} />
                     <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                    <Legend wrapperStyle={{ fontSize: 10 }} />
+                    <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 10 }} />
                     <Bar yAxisId="left" dataKey="diasEmp" name="DÍAS INC EMP" fill={TEAL} radius={[3, 3, 0, 0]} />
                     <Line
                       yAxisId="right"
@@ -613,7 +610,7 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
             </ChartCard>
 
             <ChartCard title="Accidentalidad por Causa Principal">
-              <div className="h-64 w-full">
+              <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={activeMonthlyData} margin={{ top: 16, right: 8, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -636,22 +633,23 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
           {/* Row 4: Full-width AT y Días por Nombre del Área */}
           <ChartCard title="AT y Días de Incapacidad por Nombre del Área" subtitle={`Top ${byNombreArea.length}`}>
             <div className="w-full overflow-x-auto">
-              <div className="h-64" style={{ minWidth: Math.max(640, byNombreArea.length * 46) }}>
+              <div className="h-72" style={{ minWidth: Math.max(640, byNombreArea.length * 46) }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={byNombreArea} margin={{ top: 16, right: 12, left: -12, bottom: 52 }}>
+                  <ComposedChart data={byNombreArea} margin={{ top: 8, right: 12, left: -12, bottom: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis
                       dataKey="name"
                       tick={{ fontSize: 9, fill: '#475569' }}
-                      angle={-45}
+                      angle={-40}
                       textAnchor="end"
                       interval={0}
-                      tickFormatter={(v) => shortLabel(v, 16)}
+                      height={70}
+                      tickFormatter={(v) => shortLabel(v, 18)}
                     />
                     <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#475569' }} />
                     <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10, fill: RED_LINE }} />
                     <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                    <Legend wrapperStyle={{ fontSize: 10 }} />
+                    <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 10 }} />
                     <Bar yAxisId="left" dataKey="diasEmp" name="DÍAS INC EMP" fill={TEAL} radius={[3, 3, 0, 0]} />
                     <Line
                       yAxisId="right"
@@ -735,22 +733,23 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
           {/* Row 6: Rango de Antigüedad + Rango de Edad */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="AT y Días Incapacidad por Rango de Antigüedad">
-              <div className="h-60 w-full">
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={byAntiguedad} margin={{ top: 16, right: 8, left: -12, bottom: 24 }}>
+                  <ComposedChart data={byAntiguedad} margin={{ top: 8, right: 8, left: -12, bottom: 12 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis
                       dataKey="name"
-                      tick={{ fontSize: 9, fill: '#475569' }}
-                      tickFormatter={(v) => shortLabel(v, 14)}
+                      tick={{ fontSize: 9.5, fill: '#475569' }}
+                      tickFormatter={(v) => shortLabel(v, 16)}
                       interval={0}
                       angle={-15}
                       textAnchor="end"
+                      height={42}
                     />
                     <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#475569' }} />
                     <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10, fill: RED_LINE }} />
                     <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                    <Legend wrapperStyle={{ fontSize: 10 }} />
+                    <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 10 }} />
                     <Bar yAxisId="left" dataKey="diasEmp" name="DÍAS INC EMP" fill={TEAL} radius={[3, 3, 0, 0]} />
                     <Line
                       yAxisId="right"
@@ -767,22 +766,23 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
             </ChartCard>
 
             <ChartCard title="AT y Días Incapacidad por Rango de Edad">
-              <div className="h-60 w-full">
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={byEdad} margin={{ top: 16, right: 8, left: -12, bottom: 24 }}>
+                  <ComposedChart data={byEdad} margin={{ top: 8, right: 8, left: -12, bottom: 12 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis
                       dataKey="name"
-                      tick={{ fontSize: 9, fill: '#475569' }}
-                      tickFormatter={(v) => shortLabel(v, 14)}
+                      tick={{ fontSize: 9.5, fill: '#475569' }}
+                      tickFormatter={(v) => shortLabel(v, 16)}
                       interval={0}
                       angle={-15}
                       textAnchor="end"
+                      height={42}
                     />
                     <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#475569' }} />
                     <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10, fill: RED_LINE }} />
                     <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                    <Legend wrapperStyle={{ fontSize: 10 }} />
+                    <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 10 }} />
                     <Bar yAxisId="left" dataKey="diasEmp" name="DÍAS INC EMP" fill={TEAL} radius={[3, 3, 0, 0]} />
                     <Line
                       yAxisId="right"
@@ -979,7 +979,6 @@ export const AccidentalidadIndicadoresSection: React.FC<AccidentalidadIndicadore
               </div>
             </ChartCard>
           </div>
-        </div>
       </div>
     </div>
   );

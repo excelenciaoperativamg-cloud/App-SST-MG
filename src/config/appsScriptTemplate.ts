@@ -469,6 +469,7 @@ function readCondicionesInseguras_(ss) {
   const cHora = findCol(['Hora']);
   const cCargo = findCol(['Cargo']);
   const cSede = findCol(['Sede']);
+  const cArea = findCol(['Área', 'Area']);
   const cNombre = findCol(['Nombre']);
   const cObsEn = findCol(['¿Lo observo en?', 'Lo observo en?', 'Lo observo en']);
   const cDesc = findCol(['Descripción', 'Descripcion']);
@@ -477,6 +478,8 @@ function readCondicionesInseguras_(ss) {
   const cFirma = findCol(['Firma']);
   const cEstado = findCol(['Estado']);
   const cCierre = findCol(['Fecha cierre', 'Fecha de cierre', 'Fecha_Cierre']);
+  const cFotoCierre = findCol(['Foto Cierre', 'Foto cierre', 'Foto_Cierre', 'Fotografía Cierre', 'Fotografia Cierre']);
+  const cNotificado = findCol(['Notificado', 'Notificada']);
   const out = [];
   for (let r = 1; r < data.length; r++) {
     const row = data[r];
@@ -503,6 +506,7 @@ function readCondicionesInseguras_(ss) {
       hora: horaStr,
       cargo: val(cCargo),
       sede: val(cSede),
+      area: val(cArea),
       nombre: val(cNombre),
       loObservoEn: val(cObsEn),
       descripcion: val(cDesc),
@@ -511,6 +515,8 @@ function readCondicionesInseguras_(ss) {
       firma: val(cFirma),
       estado: val(cEstado) || 'Abierto',
       fechaCierre: val(cCierre),
+      fotoCierre: val(cFotoCierre),
+      notificado: val(cNotificado) || 'No',
       rowNumber: r + 1,
     });
   }
@@ -1166,7 +1172,7 @@ function doPost(e) {
           })).setMimeType(ContentService.MimeType.JSON);
         }
         ciSheet = ciSs.insertSheet('Condiciones Inseguras');
-        ciSheet.appendRow(['Id_Reporte', 'Fecha', 'Año', 'Mes', 'Semana', 'Hora', 'Cargo', 'Sede', 'Nombre', '¿Lo observo en?', 'Descripción', 'Lugar', 'Foto', 'Firma', 'Estado', 'Fecha cierre']);
+        ciSheet.appendRow(['Id_Reporte', 'Fecha', 'Año', 'Mes', 'Semana', 'Hora', 'Nombre', 'Cargo', 'Sede', 'Área', '¿Lo observo en?', 'Descripción', 'Lugar', 'Foto', 'Firma', 'Estado', 'Fecha cierre', 'Foto Cierre', 'Notificado']);
       }
 
       if (action === 'deleteCondicionInsegura') {
@@ -1198,8 +1204,25 @@ function doPost(e) {
         })).setMimeType(ContentService.MimeType.JSON);
       }
 
-      const lastColCi = Math.max(ciSheet.getLastColumn(), 1);
-      const rawHeadersCi = ciSheet.getRange(1, 1, 1, lastColCi).getValues()[0];
+      // Asegurar columnas Foto Cierre y Notificado al final si no existen
+      let lastColCi = Math.max(ciSheet.getLastColumn(), 1);
+      let rawHeadersCi = ciSheet.getRange(1, 1, 1, lastColCi).getValues()[0];
+      const ensureHeadersCi = ['Área', 'Foto Cierre', 'Notificado'];
+      for (let eh = 0; eh < ensureHeadersCi.length; eh++) {
+        const targetNorm = normalizeSheetName_(ensureHeadersCi[eh]);
+        let exists = false;
+        for (let cc = 0; cc < rawHeadersCi.length; cc++) {
+          if (normalizeSheetName_(String(rawHeadersCi[cc] || '')) === targetNorm) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          ciSheet.getRange(1, rawHeadersCi.length + 1).setValue(ensureHeadersCi[eh]);
+          rawHeadersCi.push(ensureHeadersCi[eh]);
+        }
+      }
+      lastColCi = rawHeadersCi.length;
       const valsCi = body.values || {};
       const stampCi = Utilities.formatDate(new Date(), ciSs.getSpreadsheetTimeZone(), 'dd-MM-yyyy-HHmmss');
       const rowArrCi = [];
@@ -1251,6 +1274,165 @@ function doPost(e) {
         idReporte: idRepVal,
         sheetName: ciSheet.getName(),
         message: 'Reporte guardado en "' + ciSs.getName() + '" → ' + ciSheet.getName() + '.',
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'sendCondicionInseguraNotification') {
+      const toRaw = String(body.to || '').trim();
+      if (!toRaw) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          message: 'Indica al menos un correo destinatario para enviar la notificación.',
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      const recipients = toRaw.split(/[,;\\s]+/).map(function (e) { return e.trim(); }).filter(function (e) { return e.indexOf('@') !== -1; });
+      if (recipients.length === 0) {
+        return ContentService.createTextOutput(JSON.stringify({
+          success: false,
+          message: 'No se encontraron correos destinatarios válidos.',
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      const rec = body.record || {};
+      const fechaStr = String(rec.fecha || '—');
+      const obsEnStr = String(rec.loObservoEn || '—');
+      const descStr = String(rec.descripcion || '—');
+      const lugarStr = String(rec.lugar || '—');
+      const sedeStr = String(rec.sede || '');
+      const idRepNotif = String(body.idReporte || rec.idReporte || '').trim();
+      const fotoRaw = String(rec.foto || '').trim();
+
+      const escapeHtml_ = function (s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      };
+
+      const inlineImages = {};
+      const attachments = [];
+      let fotoHtml = '<span style="color:#64748b;">Sin fotografía adjunta</span>';
+      let fotoPlain = 'Sin fotografía adjunta';
+
+      try {
+        if (fotoRaw.indexOf('data:image') === 0) {
+          const parts = fotoRaw.split(',');
+          const meta = parts[0] || '';
+          const b64 = parts[1] || '';
+          if (b64) {
+            const m = meta.match(/data:(image\\/[a-zA-Z0-9.+-]+);base64/);
+            const mime = m ? m[1] : 'image/jpeg';
+            const blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, (idRepNotif || 'condicion') + '_foto.jpg');
+            inlineImages['fotoCondicion'] = blob;
+            attachments.push(blob);
+            fotoHtml = '<img src="cid:fotoCondicion" alt="Foto condición insegura" style="max-width:520px;width:100%;height:auto;border-radius:8px;border:1px solid #cbd5e1;" />';
+            fotoPlain = 'Foto adjunta en este correo.';
+          }
+        } else if (fotoRaw.indexOf('http://') === 0 || fotoRaw.indexOf('https://') === 0) {
+          fotoHtml = '<a href="' + escapeHtml_(fotoRaw) + '" style="color:#0A2958;font-weight:bold;">Ver fotografía</a><br/><img src="' + escapeHtml_(fotoRaw) + '" alt="Foto condición insegura" style="max-width:520px;width:100%;height:auto;margin-top:8px;border-radius:8px;border:1px solid #cbd5e1;" />';
+          fotoPlain = fotoRaw;
+        } else if (fotoRaw) {
+          const fname = fotoRaw.split('/').pop();
+          if (fname) {
+            const folder = getOrCreateImagesFolder_();
+            const fIter = folder.getFilesByName(fname);
+            if (fIter.hasNext()) {
+              const drvFile = fIter.next();
+              const drvBlob = drvFile.getBlob();
+              inlineImages['fotoCondicion'] = drvBlob;
+              fotoHtml = '<a href="' + escapeHtml_(drvFile.getUrl()) + '" style="color:#0A2958;font-weight:bold;">Abrir foto en Drive</a><br/><img src="cid:fotoCondicion" alt="Foto condición insegura" style="max-width:520px;width:100%;height:auto;margin-top:8px;border-radius:8px;border:1px solid #cbd5e1;" />';
+              fotoPlain = drvFile.getUrl();
+            } else {
+              fotoHtml = escapeHtml_(fotoRaw);
+              fotoPlain = fotoRaw;
+            }
+          }
+        }
+      } catch (imgErr) {
+        fotoHtml = escapeHtml_(fotoRaw || 'No se pudo adjuntar la fotografía.');
+        fotoPlain = fotoRaw || 'No se pudo adjuntar la fotografía.';
+      }
+
+      const subject = 'Notificación Condición Insegura' + (sedeStr ? ' - Sede ' + sedeStr : '') + ' (' + fechaStr + ')';
+      const plainBody =
+        'Se ha notificado una Condición Insegura registrada en el sistema SG-SST.\\n\\n' +
+        'Fecha: ' + fechaStr + '\\n' +
+        '¿Lo observo en?: ' + obsEnStr + '\\n' +
+        'Descripción: ' + descStr + '\\n' +
+        'Lugar: ' + lugarStr + '\\n' +
+        'Foto: ' + fotoPlain + '\\n';
+
+      const htmlBody =
+        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">' +
+        '<div style="background:#0A2958;color:#ffffff;padding:16px 20px;border-bottom:3px solid #E60000;">' +
+        '<h2 style="margin:0;font-size:16px;">Notificación de Condición Insegura</h2>' +
+        '<p style="margin:4px 0 0;font-size:12px;color:#cbd5e1;">SG-SST · MG Consultores S.A.S.' + (sedeStr ? ' · Sede ' + escapeHtml_(sedeStr) : '') + '</p>' +
+        '</div>' +
+        '<div style="padding:18px 20px;font-size:13px;color:#1e293b;">' +
+        '<table style="width:100%;border-collapse:collapse;">' +
+        '<tr><td style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;width:155px;">Fecha</td><td style="padding:8px 10px;border:1px solid #e2e8f0;">' + escapeHtml_(fechaStr) + '</td></tr>' +
+        '<tr><td style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;">¿Lo observo en?</td><td style="padding:8px 10px;border:1px solid #e2e8f0;">' + escapeHtml_(obsEnStr) + '</td></tr>' +
+        '<tr><td style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;">Descripción</td><td style="padding:8px 10px;border:1px solid #e2e8f0;">' + escapeHtml_(descStr).replace(/\\n/g, '<br/>') + '</td></tr>' +
+        '<tr><td style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;">Lugar</td><td style="padding:8px 10px;border:1px solid #e2e8f0;">' + escapeHtml_(lugarStr) + '</td></tr>' +
+        '<tr><td style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;vertical-align:top;">Foto</td><td style="padding:8px 10px;border:1px solid #e2e8f0;">' + fotoHtml + '</td></tr>' +
+        '</table>' +
+        '</div>' +
+        '</div>';
+
+      const mailOpts = {
+        to: recipients.join(','),
+        subject: subject,
+        body: plainBody,
+        htmlBody: htmlBody,
+        inlineImages: inlineImages,
+      };
+      if (attachments.length > 0) mailOpts.attachments = attachments;
+      MailApp.sendEmail(mailOpts);
+
+      // Marcar columna Notificado = "Si" en la hoja
+      try {
+        const ciSsN = getOtrasInspeccionesSpreadsheet_(body.spreadsheetId || '');
+        const ciSheetN = findSheet_(ciSsN, [body.sheetName || 'Condiciones Inseguras', 'Condiciones Inseguras', 'Condiciones_Inseguras']);
+        if (ciSheetN && ciSheetN.getLastRow() >= 2) {
+          let lastColN = Math.max(ciSheetN.getLastColumn(), 1);
+          const headersN = ciSheetN.getRange(1, 1, 1, lastColN).getValues()[0];
+          let colNotif = -1;
+          for (let hIdx = 0; hIdx < headersN.length; hIdx++) {
+            if (normalizeSheetName_(String(headersN[hIdx] || '')) === normalizeSheetName_('Notificado')) {
+              colNotif = hIdx + 1;
+              break;
+            }
+          }
+          if (colNotif === -1) {
+            colNotif = headersN.length + 1;
+            ciSheetN.getRange(1, colNotif).setValue('Notificado');
+          }
+          let targetRowN = -1;
+          const lastRowN = ciSheetN.getLastRow();
+          if (body.rowNumber && Number(body.rowNumber) >= 2 && Number(body.rowNumber) <= lastRowN) {
+            targetRowN = Number(body.rowNumber);
+          } else if (idRepNotif) {
+            const idsN = ciSheetN.getRange(2, 1, lastRowN - 1, 1).getValues();
+            for (let ri = 0; ri < idsN.length; ri++) {
+              if (String(idsN[ri][0] || '').trim() === idRepNotif) {
+                targetRowN = ri + 2;
+                break;
+              }
+            }
+          }
+          if (targetRowN >= 2) {
+            ciSheetN.getRange(targetRowN, colNotif).setValue('Si');
+          }
+        }
+      } catch (sheetErr) {
+        // Correo ya fue enviado; no fallar si falla la marca en hoja
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        notificado: 'Si',
+        message: 'Notificación enviada por correo a ' + recipients.join(', ') + '.',
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
