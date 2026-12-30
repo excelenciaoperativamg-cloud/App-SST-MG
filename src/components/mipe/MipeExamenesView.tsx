@@ -540,27 +540,6 @@ export const MipeExamenesView: React.FC = () => {
           </div>
         )}
 
-        {/* Detected & skipped sheets diagnostics */}
-        {dataset &&
-          dataset.source === 'drive' &&
-          (dataset.detectedSheetNames?.length ||
-            dataset.skippedSheets?.length) ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-            <span className="font-bold text-[#0A2958]">Hojas en Drive:</span>
-            <span>
-              {(dataset.detectedSheetNames || []).join(', ') || 'Ninguna'}
-            </span>
-            {dataset.skippedSheets && dataset.skippedSheets.length > 0 && (
-              <span className="text-amber-700 font-semibold">
-                · Omitidas:{' '}
-                {dataset.skippedSheets
-                  .map((s) => `${s.sheetName} (${s.reason})`)
-                  .join('; ')}
-              </span>
-            )}
-          </div>
-        ) : null}
-
         {/* Collapsible Drive Config Drawer (Admin Only) */}
         {isAdmin && isConfigOpen && (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">

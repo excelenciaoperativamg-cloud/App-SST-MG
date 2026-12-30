@@ -25,7 +25,7 @@ export const LoginView: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identifier.trim()) {
-      setError('Por favor ingresa tu usuario o correo electrónico.');
+      setError('Por favor ingresa tu usuario.');
       return;
     }
     setError(null);
@@ -120,7 +120,7 @@ export const LoginView: React.FC = () => {
               {/* Username / Email */}
               <div>
                 <label className="block text-xs font-bold text-[#0A2958] mb-1.5">
-                  Usuario o Correo Electrónico
+                  Usuario
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -130,7 +130,7 @@ export const LoginView: React.FC = () => {
                     type="text"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="Ingresa tu usuario o correo (ej. ha, mg, admin)"
+                    placeholder="Ingresa tu usuario"
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A2958] font-medium transition-all"
                     required
                   />
